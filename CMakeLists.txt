@@ -39,19 +39,23 @@ add_executable(app ${APP_SRC})
 target_link_libraries(app base Vulkan::Vulkan Threads::Threads ${XCB_LIBRARIES})
 
 find_program(GLSLC glslc REQUIRED)
-file(GLOB_RECURSE SHADER_SOURCES shaders/*.vert shaders/*.frag shaders/*.comp)
-set(SPV_SHADERS)
+file(GLOB_RECURSE SHADER_SOURCES ${CMAKE_SOURCE_DIR}/shaders/*.vert ${CMAKE_SOURCE_DIR}/shaders/*.frag ${CMAKE_SOURCE_DIR}/shaders/*.comp)
+set(SPV_SHADERS "")
 foreach(SHADER ${SHADER_SOURCES})
-    file(RELATIVE_PATH REL_PATH ${CMAKE_CURRENT_SOURCE_DIR} ${SHADER})
-    set(SPV_PATH ${CMAKE_CURRENT_BINARY_DIR}/${REL_PATH}.spv)
-    get_filename_component(SPV_DIR ${SPV_PATH} DIRECTORY)
-    file(MAKE_DIRECTORY ${SPV_DIR})
-    add_custom_command(
-        OUTPUT ${SPV_PATH}
-        DEPENDS ${SHADER}
-        COMMAND ${GLSLC} ${SHADER} -o ${SPV_PATH}
-    )
-    list(APPEND SPV_SHADERS ${SPV_PATH})
+  file(RELATIVE_PATH REL ${CMAKE_SOURCE_DIR}/shaders ${SHADER})
+  set(OUT ${CMAKE_BINARY_DIR}/shaders/${REL}.spv)
+  get_filename_component(OUT_DIR ${OUT} DIRECTORY)
+  add_custom_command(
+    OUTPUT ${OUT}
+    COMMAND ${CMAKE_COMMAND} -E make_directory ${OUT_DIR}
+    COMMAND ${GLSLC} ${SHADER} -o ${OUT}
+    DEPENDS ${SHADER})
+  list(APPEND SPV_SHADERS ${OUT})
 endforeach()
 add_custom_target(shaders ALL DEPENDS ${SPV_SHADERS})
 add_dependencies(app shaders)
+
+add_custom_command(TARGET app POST_BUILD
+  COMMAND ${CMAKE_COMMAND} -E copy_directory ${CMAKE_SOURCE_DIR}/assets ${CMAKE_BINARY_DIR}/assets)
+
+target_compile_definitions(base PUBLIC VK_EXAMPLE_ASSETS_DIR="./assets/" VK_EXAMPLE_SHADERS_DIR="./shaders/")

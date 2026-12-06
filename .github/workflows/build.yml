@@ -1,4 +1,4 @@
-name: Build
+name: build
 
 on:
   push:
@@ -8,27 +8,24 @@ on:
 jobs:
   build:
     runs-on: ubuntu-24.04
-
     steps:
-    - name: Checkout repository
-      uses: actions/checkout@v4
+      - uses: actions/checkout@v4
 
-    - name: Update apt
-      run: sudo apt-get update
+      - name: Install dependencies
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y cmake build-essential libvulkan-dev glslc libxcb1-dev
 
-    - name: Install dependencies
-      run: sudo apt-get install -y cmake build-essential libvulkan-dev glslc libxcb1-dev libwayland-dev
+      - name: Configure
+        run: cmake -B build
 
-    - name: Configure CMake
-      run: cmake -B build
+      - name: Build
+        run: cmake --build build -j4
 
-    - name: Build project
-      run: cmake --build build -j4
+      - name: Pack
+        run: tar czf app-linux.tar.gz -C build app shaders assets
 
-    - name: Upload artifact
-      uses: actions/upload-artifact@v4
-      with:
-        name: app-linux
-        path: |
-          build/app
-          build/**/*.spv
+      - uses: actions/upload-artifact@v4
+        with:
+          name: app-linux
+          path: app-linux.tar.gz
