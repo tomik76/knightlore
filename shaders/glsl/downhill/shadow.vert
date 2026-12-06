@@ -8,6 +8,7 @@ layout (location = 3) in float inSurfaceType;
 layout (set = 0, binding = 0) uniform UBO {
     mat4 projection;
     mat4 view;
+    mat4 invViewProj;
     mat4 lightSpaceMatrix;
     vec4 cameraPos;
     vec4 sunDir;

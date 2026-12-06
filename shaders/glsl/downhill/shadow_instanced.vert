@@ -11,6 +11,7 @@ layout (location = 5) in vec4 inInstRotColor;
 layout (set = 0, binding = 0) uniform UBO {
     mat4 projection;
     mat4 view;
+    mat4 invViewProj;
     mat4 lightSpaceMatrix;
     vec4 cameraPos;
     vec4 sunDir;

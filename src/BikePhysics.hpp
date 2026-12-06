@@ -112,42 +112,125 @@ struct BikeState {
         return m;
     }
 
-    // Proceduralny model roweru w lokalnym układzie (+Z przód, +Y góra)
-    static void buildBikeMesh(std::vector<DownhillVertex>& outVertices, std::vector<uint32_t>& outIndices) {
-        auto addWheel = [&](float zOffset, float radius, glm::vec3 tireCol, glm::vec3 rimCol) {
-            const int segs = 18;
-            float halfW = 0.055f;
-            for (int i = 0; i < segs; ++i) {
-                float a0 = (static_cast<float>(i) / segs) * 6.2831853f;
-                float a1 = (static_cast<float>(i + 1) / segs) * 6.2831853f;
-                float y0 = -0.35f + std::cos(a0) * radius;
-                float z0 = zOffset + std::sin(a0) * radius;
-                float y1 = -0.35f + std::cos(a1) * radius;
-                float z1 = zOffset + std::sin(a1) * radius;
+    static void appendWheel(std::vector<DownhillVertex>& verts, std::vector<uint32_t>& inds,
+                            float zOffset, float tireR, float tubeR, glm::vec3 tireCol, glm::vec3 rimCol) {
+        const int rSegs = 24;
+        const int tSegs = 10;
+        glm::vec3 center(0.0f, -0.35f, zOffset);
 
-                glm::vec3 minP(-halfW, std::min(y0, y1) - 0.03f, std::min(z0, z1) - 0.03f);
-                glm::vec3 maxP( halfW, std::max(y0, y1) + 0.03f, std::max(z0, z1) + 0.03f);
-                Terrain::appendBox(outVertices, outIndices, minP, maxP, (i % 3 == 0) ? rimCol : tireCol);
+        // Opona (torus)
+        uint32_t base = static_cast<uint32_t>(verts.size());
+        for (int i = 0; i <= rSegs; ++i) {
+            float theta = (static_cast<float>(i) / rSegs) * 6.2831853f;
+            float ct = std::cos(theta), st = std::sin(theta);
+            glm::vec3 ringCenter = center + glm::vec3(0.0f, ct * tireR, st * tireR);
+
+            for (int j = 0; j <= tSegs; ++j) {
+                float phi = (static_cast<float>(j) / tSegs) * 6.2831853f;
+                float cp = std::cos(phi), sp = std::sin(phi);
+                glm::vec3 n(sp, cp * ct, cp * st);
+                glm::vec3 pos = ringCenter + n * tubeR;
+                verts.push_back({ pos, glm::normalize(n), tireCol, 3.0f });
             }
-        };
+        }
+        int stride = tSegs + 1;
+        for (int i = 0; i < rSegs; ++i) {
+            for (int j = 0; j < tSegs; ++j) {
+                uint32_t a = base + i * stride + j;
+                uint32_t b = a + 1;
+                uint32_t c = a + stride;
+                uint32_t d = c + 1;
+                inds.push_back(a); inds.push_back(c); inds.push_back(b);
+                inds.push_back(b); inds.push_back(c); inds.push_back(d);
+            }
+        }
 
-        // Koło tylne i przednie
-        addWheel(-0.62f, 0.34f, {0.10f, 0.10f, 0.11f}, {0.75f, 0.22f, 0.10f});
-        addWheel( 0.62f, 0.35f, {0.10f, 0.10f, 0.11f}, {0.75f, 0.22f, 0.10f});
+        // Szprychy i tarcza hamulcowa
+        for (int i = 0; i < 12; ++i) {
+            float a = (static_cast<float>(i) / 12.0f) * 6.2831853f;
+            glm::vec3 rimPt = center + glm::vec3(0.0f, std::cos(a) * (tireR - 0.03f), std::sin(a) * (tireR - 0.03f));
+            Terrain::appendCylinder(verts, inds, center, rimPt, 0.006f, 0.006f, 4, rimCol, 5.0f, false);
+        }
+        // Piasta + tarcza hamulcowa
+        Terrain::appendCylinder(verts, inds, center + glm::vec3(-0.07f, 0, 0), center + glm::vec3(0.07f, 0, 0), 0.028f, 0.028f, 10, rimCol, 5.0f);
+        Terrain::appendCylinder(verts, inds, center + glm::vec3(-0.055f, 0, 0), center + glm::vec3(-0.048f, 0, 0), 0.11f, 0.11f, 16, {0.72f, 0.74f, 0.78f}, 5.0f);
+    }
 
-        // Rama główna (enduro/DH pomarańczowo-grafitowa)
-        Terrain::appendBox(outVertices, outIndices, {-0.04f, -0.15f, -0.62f}, {0.04f, -0.05f, 0.0f}, {0.95f, 0.35f, 0.06f});
-        Terrain::appendBox(outVertices, outIndices, {-0.04f, -0.22f, -0.05f}, {0.04f,  0.22f, 0.44f}, {0.95f, 0.35f, 0.06f});
-        // Podsiodłówka + siodełko
-        Terrain::appendBox(outVertices, outIndices, {-0.03f, -0.15f, -0.24f}, {0.03f, 0.28f, -0.16f}, {0.15f, 0.15f, 0.17f});
-        Terrain::appendBox(outVertices, outIndices, {-0.07f,  0.27f, -0.34f}, {0.07f, 0.32f, -0.10f}, {0.12f, 0.12f, 0.12f});
-        // Widelec przedni + kierownica (szeroka 780mm!)
-        Terrain::appendBox(outVertices, outIndices, {-0.08f, -0.35f, 0.42f}, {-0.04f, 0.40f, 0.63f}, {0.80f, 0.80f, 0.82f});
-        Terrain::appendBox(outVertices, outIndices, { 0.04f, -0.35f, 0.42f}, { 0.08f, 0.40f, 0.63f}, {0.80f, 0.80f, 0.82f});
-        Terrain::appendBox(outVertices, outIndices, {-0.40f,  0.38f, 0.38f}, { 0.40f, 0.44f, 0.46f}, {0.12f, 0.12f, 0.14f});
-        // Gripy
-        Terrain::appendBox(outVertices, outIndices, {-0.43f, 0.375f, 0.375f}, {-0.30f, 0.445f, 0.465f}, {0.95f, 0.25f, 0.05f});
-        Terrain::appendBox(outVertices, outIndices, { 0.30f, 0.375f, 0.375f}, { 0.43f, 0.445f, 0.465f}, {0.95f, 0.25f, 0.05f});
+    static void buildBikeMesh(std::vector<DownhillVertex>& outVertices, std::vector<uint32_t>& outIndices) {
+        glm::vec3 frameCol(0.92f, 0.30f, 0.05f);
+        glm::vec3 darkMetal(0.16f, 0.17f, 0.19f);
+        glm::vec3 stanchionCol(0.86f, 0.72f, 0.32f); // złote lagi amortyzatora (Kashima!)
+
+        appendWheel(outVertices, outIndices, -0.62f, 0.31f, 0.045f, {0.10f, 0.10f, 0.11f}, {0.72f, 0.74f, 0.78f});
+        appendWheel(outVertices, outIndices,  0.62f, 0.32f, 0.045f, {0.10f, 0.10f, 0.11f}, {0.72f, 0.74f, 0.78f});
+
+        // Trójkąt przedni i tylny wahacz (gładkie rury!)
+        glm::vec3 bb(0.0f, -0.32f, -0.04f);
+        glm::vec3 headBottom(0.0f, 0.18f, 0.38f);
+        glm::vec3 headTop(0.0f, 0.34f, 0.32f);
+        glm::vec3 seatTop(0.0f, 0.12f, -0.22f);
+        glm::vec3 rearAxleL(-0.06f, -0.35f, -0.62f);
+        glm::vec3 rearAxleR( 0.06f, -0.35f, -0.62f);
+
+        Terrain::appendCylinder(outVertices, outIndices, bb, headBottom, 0.032f, 0.036f, 10, frameCol, 5.0f);
+        Terrain::appendCylinder(outVertices, outIndices, seatTop, headTop, 0.026f, 0.030f, 10, frameCol, 5.0f);
+        Terrain::appendCylinder(outVertices, outIndices, bb, seatTop, 0.028f, 0.026f, 10, frameCol, 5.0f);
+        Terrain::appendCylinder(outVertices, outIndices, headBottom, headTop, 0.032f, 0.032f, 10, frameCol, 5.0f);
+
+        // Tylny wahacz
+        Terrain::appendCylinder(outVertices, outIndices, bb + glm::vec3(-0.04f, 0, 0), rearAxleL, 0.020f, 0.015f, 8, darkMetal, 5.0f);
+        Terrain::appendCylinder(outVertices, outIndices, bb + glm::vec3( 0.04f, 0, 0), rearAxleR, 0.020f, 0.015f, 8, darkMetal, 5.0f);
+        Terrain::appendCylinder(outVertices, outIndices, seatTop + glm::vec3(-0.03f, -0.05f, 0), rearAxleL, 0.016f, 0.014f, 8, frameCol, 5.0f);
+        Terrain::appendCylinder(outVertices, outIndices, seatTop + glm::vec3( 0.03f, -0.05f, 0), rearAxleR, 0.016f, 0.014f, 8, frameCol, 5.0f);
+
+        // Sztyca i wyprofilowane siodełko
+        Terrain::appendCylinder(outVertices, outIndices, seatTop, {0.0f, 0.25f, -0.27f}, 0.018f, 0.018f, 8, darkMetal, 5.0f);
+        Terrain::appendSphere(outVertices, outIndices, {0.0f, 0.27f, -0.28f}, {0.075f, 0.032f, 0.14f}, 6, 10, {0.14f, 0.14f, 0.15f}, 3.0f);
+
+        // Widelec dwupółkowy (dolne golenie + złote lagi + korona)
+        for (float sx : {-0.068f, 0.068f}) {
+            glm::vec3 axle(sx, -0.35f, 0.62f);
+            glm::vec3 mid(sx, 0.02f, 0.45f);
+            glm::vec3 top(sx, 0.36f, 0.31f);
+            Terrain::appendCylinder(outVertices, outIndices, axle, mid, 0.024f, 0.025f, 10, darkMetal, 5.0f);
+            Terrain::appendCylinder(outVertices, outIndices, mid, top, 0.019f, 0.019f, 10, stanchionCol, 5.0f);
+        }
+        Terrain::appendCylinder(outVertices, outIndices, {-0.08f, 0.33f, 0.32f}, {0.08f, 0.33f, 0.32f}, 0.024f, 0.024f, 8, darkMetal, 5.0f);
+
+        // Mostek + gięta kierownica 780mm + gripy
+        Terrain::appendCylinder(outVertices, outIndices, headTop, {0.0f, 0.42f, 0.35f}, 0.022f, 0.022f, 8, darkMetal, 5.0f);
+        Terrain::appendCylinder(outVertices, outIndices, {-0.38f, 0.43f, 0.31f}, {0.0f, 0.42f, 0.35f}, 0.016f, 0.018f, 8, darkMetal, 5.0f);
+        Terrain::appendCylinder(outVertices, outIndices, { 0.38f, 0.43f, 0.31f}, {0.0f, 0.42f, 0.35f}, 0.016f, 0.018f, 8, darkMetal, 5.0f);
+        Terrain::appendCylinder(outVertices, outIndices, {-0.40f, 0.43f, 0.305f}, {-0.28f, 0.428f, 0.322f}, 0.020f, 0.020f, 8, {0.92f, 0.25f, 0.05f}, 3.0f);
+        Terrain::appendCylinder(outVertices, outIndices, { 0.40f, 0.43f, 0.305f}, { 0.28f, 0.428f, 0.322f}, 0.020f, 0.020f, 8, {0.92f, 0.25f, 0.05f}, 3.0f);
+    }
+
+    static void buildRiderMesh(std::vector<DownhillVertex>& outVertices, std::vector<uint32_t>& outIndices) {
+        glm::vec3 jerseyCol(0.14f, 0.50f, 0.88f);
+        glm::vec3 pantsCol(0.15f, 0.16f, 0.19f);
+        glm::vec3 helmetCol(0.90f, 0.20f, 0.10f);
+
+        // Nogi na pedałach w pozycji zjazdowej
+        Terrain::appendCylinder(outVertices, outIndices, {-0.11f, -0.30f, -0.05f}, {-0.13f, -0.02f, 0.02f}, 0.06f, 0.075f, 8, pantsCol, 3.0f);
+        Terrain::appendCylinder(outVertices, outIndices, {-0.13f, -0.02f,  0.02f}, {-0.11f,  0.34f, -0.24f}, 0.075f, 0.09f, 8, pantsCol, 3.0f);
+        Terrain::appendCylinder(outVertices, outIndices, { 0.11f, -0.30f, -0.05f}, { 0.13f, -0.02f, 0.02f}, 0.06f, 0.075f, 8, pantsCol, 3.0f);
+        Terrain::appendCylinder(outVertices, outIndices, { 0.13f, -0.02f,  0.02f}, { 0.11f,  0.34f, -0.24f}, 0.075f, 0.09f, 8, pantsCol, 3.0f);
+
+        // Pochylony tułów kolarza + plecak/żółw
+        Terrain::appendCylinder(outVertices, outIndices, {0.0f, 0.34f, -0.24f}, {0.0f, 0.78f, 0.05f}, 0.16f, 0.19f, 10, jerseyCol, 3.0f);
+        Terrain::appendSphere(outVertices, outIndices, {0.0f, 0.62f, -0.14f}, {0.14f, 0.20f, 0.09f}, 6, 8, {0.12f, 0.12f, 0.13f}, 3.0f);
+
+        // Ramiona na kierownicy
+        Terrain::appendCylinder(outVertices, outIndices, {-0.19f, 0.74f, 0.04f}, {-0.27f, 0.56f, 0.19f}, 0.055f, 0.048f, 8, jerseyCol, 3.0f);
+        Terrain::appendCylinder(outVertices, outIndices, {-0.27f, 0.56f, 0.19f}, {-0.34f, 0.44f, 0.31f}, 0.048f, 0.040f, 8, {0.18f, 0.18f, 0.20f}, 3.0f);
+        Terrain::appendCylinder(outVertices, outIndices, { 0.19f, 0.74f, 0.04f}, { 0.27f, 0.56f, 0.19f}, 0.055f, 0.048f, 8, jerseyCol, 3.0f);
+        Terrain::appendCylinder(outVertices, outIndices, { 0.27f, 0.56f, 0.19f}, { 0.34f, 0.44f, 0.31f}, 0.048f, 0.040f, 8, {0.18f, 0.18f, 0.20f}, 3.0f);
+
+        // Kask full-face + gogle
+        Terrain::appendSphere(outVertices, outIndices, {0.0f, 0.94f, 0.12f}, {0.135f, 0.145f, 0.155f}, 8, 12, helmetCol, 5.0f);
+        Terrain::appendSphere(outVertices, outIndices, {0.0f, 0.94f, 0.21f}, {0.105f, 0.055f, 0.08f}, 5, 8, {0.10f, 0.11f, 0.14f}, 5.0f);
+        // Daszek kasku
+        Terrain::appendCylinder(outVertices, outIndices, {0.0f, 1.03f, 0.16f}, {0.0f, 1.01f, 0.30f}, 0.11f, 0.08f, 8, {0.15f, 0.15f, 0.16f}, 5.0f);
     }
 
 private:

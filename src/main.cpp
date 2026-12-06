@@ -31,9 +31,11 @@ public:
     };
 
     MeshBuffers terrainMesh;
-    MeshBuffers sceneryMesh;
+    MeshBuffers gatesMesh;
     MeshBuffers bikeMesh;
+    MeshBuffers riderMesh;
 
+    InstancedMesh treesMesh;
     InstancedMesh rocksMesh;
     InstancedMesh bushesMesh;
     InstancedMesh spectatorsMesh;
@@ -41,6 +43,7 @@ public:
     struct UniformData {
         glm::mat4 projection;
         glm::mat4 view;
+        glm::mat4 invViewProj;
         glm::mat4 lightSpaceMatrix;
         glm::vec4 cameraPos;
         glm::vec4 sunDir;       // xyz = sun dir, w = elapsed time
@@ -49,7 +52,6 @@ public:
 
     std::array<vks::Buffer, maxConcurrentFrames> uniformBuffers;
 
-    // Zasoby Shadow Map
     struct ShadowPass {
         VkFormat depthFormat{ VK_FORMAT_D32_SFLOAT };
         VkImage image{ VK_NULL_HANDLE };
@@ -65,22 +67,22 @@ public:
         std::array<VkDescriptorSet, maxConcurrentFrames> descriptorSets{};
     } shadow;
 
-    // Zasoby Main Pass
     VkDescriptorSetLayout descriptorSetLayout{ VK_NULL_HANDLE };
     VkPipelineLayout pipelineLayout{ VK_NULL_HANDLE };
     VkPipeline mainPipeline{ VK_NULL_HANDLE };
     VkPipeline instancedPipeline{ VK_NULL_HANDLE };
+    VkPipeline skyPipeline{ VK_NULL_HANDLE };
     std::array<VkDescriptorSet, maxConcurrentFrames> descriptorSets{};
 
     Terrain terrain;
     BikeParams bikeParams;
     BikeState bike;
 
-    bool chaseCamera{ false };
+    bool chaseCamera{ true };
     bool jumpQueued{ false };
     bool enableShadows{ true };
-    float sunElevation{ 46.0f };
-    float sunAzimuth{ -38.0f };
+    float sunElevation{ 40.0f };
+    float sunAzimuth{ -42.0f };
     float elapsedTime{ 0.0f };
     float baseFov{ 68.0f };
     float maxFov{ 92.0f };
@@ -89,8 +91,8 @@ public:
     bool camInitialized{ false };
 
     VulkanExample() : VulkanExampleBase() {
-        title = "Vulkan Bike Downhill Simulator (Shadows + Instancing)";
-        defaultClearColor = { { 0.52f, 0.72f, 0.90f, 1.0f } };
+        title = "Vulkan Bike Downhill Simulator (Realistic)";
+        defaultClearColor = { { 0.46f, 0.64f, 0.84f, 1.0f } };
         settings.overlay = true;
         camera.type = Camera::CameraType::firstperson;
     }
@@ -99,6 +101,7 @@ public:
         if (device) {
             vkDestroyPipeline(device, mainPipeline, nullptr);
             vkDestroyPipeline(device, instancedPipeline, nullptr);
+            vkDestroyPipeline(device, skyPipeline, nullptr);
             vkDestroyPipelineLayout(device, pipelineLayout, nullptr);
             vkDestroyDescriptorSetLayout(device, descriptorSetLayout, nullptr);
 
@@ -114,8 +117,10 @@ public:
             vkFreeMemory(device, shadow.memory, nullptr);
 
             terrainMesh.destroy();
-            sceneryMesh.destroy();
+            gatesMesh.destroy();
             bikeMesh.destroy();
+            riderMesh.destroy();
+            treesMesh.destroy();
             rocksMesh.destroy();
             bushesMesh.destroy();
             spectatorsMesh.destroy();
@@ -155,31 +160,36 @@ public:
     }
 
     void generateWorld() {
-        std::vector<DownhillVertex> tVerts, sVerts, bVerts;
-        std::vector<uint32_t> tInds, sInds, bInds;
+        std::vector<DownhillVertex> tVerts, gVerts, bVerts, riVerts;
+        std::vector<uint32_t> tInds, gInds, bInds, riInds;
 
         terrain.buildMesh(tVerts, tInds);
         uploadMesh(tVerts, tInds, terrainMesh);
 
-        terrain.buildScenery(sVerts, sInds);
-        uploadMesh(sVerts, sInds, sceneryMesh);
+        terrain.buildGatesAndTape(gVerts, gInds);
+        uploadMesh(gVerts, gInds, gatesMesh);
 
         BikeState::buildBikeMesh(bVerts, bInds);
         uploadMesh(bVerts, bInds, bikeMesh);
 
-        // Generowanie meshy + tablic instancji dla kamieni, krzaków i widowni
-        std::vector<DownhillVertex> rVerts, buVerts, spVerts;
-        std::vector<uint32_t> rInds, buInds, spInds;
+        BikeState::buildRiderMesh(riVerts, riInds);
+        uploadMesh(riVerts, riInds, riderMesh);
+
+        std::vector<DownhillVertex> trVerts, rVerts, buVerts, spVerts;
+        std::vector<uint32_t> trInds, rInds, buInds, spInds;
+        Terrain::buildTreeMesh(trVerts, trInds);
         Terrain::buildRockMesh(rVerts, rInds);
         Terrain::buildBushMesh(buVerts, buInds);
         Terrain::buildSpectatorMesh(spVerts, spInds);
 
+        uploadMesh(trVerts, trInds, treesMesh.mesh);
         uploadMesh(rVerts, rInds, rocksMesh.mesh);
         uploadMesh(buVerts, buInds, bushesMesh.mesh);
         uploadMesh(spVerts, spInds, spectatorsMesh.mesh);
 
-        std::vector<InstanceData> rockInsts, bushInsts, specInsts;
-        terrain.generateInstances(rockInsts, bushInsts, specInsts);
+        std::vector<InstanceData> treeInsts, rockInsts, bushInsts, specInsts;
+        terrain.generateInstances(treeInsts, rockInsts, bushInsts, specInsts);
+        uploadInstances(treeInsts, treesMesh);
         uploadInstances(rockInsts, rocksMesh);
         uploadInstances(bushInsts, bushesMesh);
         uploadInstances(specInsts, spectatorsMesh);
@@ -240,7 +250,6 @@ public:
         samplerCI.maxAnisotropy = 1.0f;
         VK_CHECK_RESULT(vkCreateSampler(device, &samplerCI, nullptr, &shadow.sampler));
 
-        // Shadow RenderPass (tylko depth)
         VkAttachmentDescription depthAttachment{};
         depthAttachment.format = shadow.depthFormat;
         depthAttachment.samples = VK_SAMPLE_COUNT_1_BIT;
@@ -313,7 +322,6 @@ public:
         VkDescriptorPoolCreateInfo poolCI = vks::initializers::descriptorPoolCreateInfo(poolSizes, maxConcurrentFrames * 2);
         VK_CHECK_RESULT(vkCreateDescriptorPool(device, &poolCI, nullptr, &descriptorPool));
 
-        // Shadow Descriptor Set Layout (tylko UBO w binding 0)
         std::vector<VkDescriptorSetLayoutBinding> shadowBindings = {
             vks::initializers::descriptorSetLayoutBinding(
                 VK_DESCRIPTOR_TYPE_UNIFORM_BUFFER,
@@ -323,7 +331,6 @@ public:
         VkDescriptorSetLayoutCreateInfo shadowLayoutCI = vks::initializers::descriptorSetLayoutCreateInfo(shadowBindings);
         VK_CHECK_RESULT(vkCreateDescriptorSetLayout(device, &shadowLayoutCI, nullptr, &shadow.descriptorSetLayout));
 
-        // Main Descriptor Set Layout (UBO + shadowMap sampler)
         std::vector<VkDescriptorSetLayoutBinding> mainBindings = {
             vks::initializers::descriptorSetLayoutBinding(
                 VK_DESCRIPTOR_TYPE_UNIFORM_BUFFER,
@@ -343,14 +350,12 @@ public:
         shadowImgInfo.imageLayout = VK_IMAGE_LAYOUT_DEPTH_STENCIL_READ_ONLY_OPTIMAL;
 
         for (uint32_t i = 0; i < maxConcurrentFrames; ++i) {
-            // Shadow sets
             VkDescriptorSetAllocateInfo sAlloc = vks::initializers::descriptorSetAllocateInfo(descriptorPool, &shadow.descriptorSetLayout, 1);
             VK_CHECK_RESULT(vkAllocateDescriptorSets(device, &sAlloc, &shadow.descriptorSets[i]));
             VkWriteDescriptorSet sWrite = vks::initializers::writeDescriptorSet(
                 shadow.descriptorSets[i], VK_DESCRIPTOR_TYPE_UNIFORM_BUFFER, 0, &uniformBuffers[i].descriptor);
             vkUpdateDescriptorSets(device, 1, &sWrite, 0, nullptr);
 
-            // Main sets
             VkDescriptorSetAllocateInfo mAlloc = vks::initializers::descriptorSetAllocateInfo(descriptorPool, &descriptorSetLayout, 1);
             VK_CHECK_RESULT(vkAllocateDescriptorSets(device, &mAlloc, &descriptorSets[i]));
             std::array<VkWriteDescriptorSet, 2> mWrites = {
@@ -364,7 +369,6 @@ public:
     void preparePipelines() {
         VkPushConstantRange pushRange{ VK_SHADER_STAGE_VERTEX_BIT, 0, sizeof(glm::mat4) };
 
-        // Pipeline layouts
         VkPipelineLayoutCreateInfo shadowPLCI = vks::initializers::pipelineLayoutCreateInfo(&shadow.descriptorSetLayout, 1);
         shadowPLCI.pushConstantRangeCount = 1;
         shadowPLCI.pPushConstantRanges = &pushRange;
@@ -375,7 +379,6 @@ public:
         mainPLCI.pPushConstantRanges = &pushRange;
         VK_CHECK_RESULT(vkCreatePipelineLayout(device, &mainPLCI, nullptr, &pipelineLayout));
 
-        // Wspólne opisy Vertex Input: bez instancingu oraz z instancingiem
         VkVertexInputBindingDescription vertBinding = vks::initializers::vertexInputBindingDescription(0, sizeof(DownhillVertex), VK_VERTEX_INPUT_RATE_VERTEX);
         VkVertexInputBindingDescription instBinding = vks::initializers::vertexInputBindingDescription(1, sizeof(InstanceData), VK_VERTEX_INPUT_RATE_INSTANCE);
 
@@ -390,6 +393,8 @@ public:
         std::vector<VkVertexInputAttributeDescription> instAttrs = baseAttrs;
         instAttrs.push_back(vks::initializers::vertexInputAttributeDescription(1, 4, VK_FORMAT_R32G32B32A32_SFLOAT, offsetof(InstanceData, posScale)));
         instAttrs.push_back(vks::initializers::vertexInputAttributeDescription(1, 5, VK_FORMAT_R32G32B32A32_SFLOAT, offsetof(InstanceData, rotColor)));
+
+        auto viEmpty = vks::initializers::pipelineVertexInputStateCreateInfo();
 
         auto viBase = vks::initializers::pipelineVertexInputStateCreateInfo();
         viBase.vertexBindingDescriptionCount = 1;
@@ -408,7 +413,6 @@ public:
         auto multisample = vks::initializers::pipelineMultisampleStateCreateInfo(VK_SAMPLE_COUNT_1_BIT, 0);
         auto depthStencil = vks::initializers::pipelineDepthStencilStateCreateInfo(VK_TRUE, VK_TRUE, VK_COMPARE_OP_LESS_OR_EQUAL);
 
-        // --- 1. Main Pass Pipelines ---
         auto mainRaster = vks::initializers::pipelineRasterizationStateCreateInfo(VK_POLYGON_MODE_FILL, VK_CULL_MODE_NONE, VK_FRONT_FACE_COUNTER_CLOCKWISE, 0);
         auto blendAttachment = vks::initializers::pipelineColorBlendAttachmentState(0xf, VK_FALSE);
         auto mainColorBlend = vks::initializers::pipelineColorBlendStateCreateInfo(1, &blendAttachment);
@@ -441,7 +445,18 @@ public:
         pipelineCI.pStages = instStages.data();
         VK_CHECK_RESULT(vkCreateGraphicsPipelines(device, pipelineCache, 1, &pipelineCI, nullptr, &instancedPipeline));
 
-        // --- 2. Shadow Pass Pipelines (depth-only) ---
+        // Sky Pipeline (fullscreen triangle na końcu głównego renderpassa)
+        auto skyDepth = vks::initializers::pipelineDepthStencilStateCreateInfo(VK_TRUE, VK_FALSE, VK_COMPARE_OP_LESS_OR_EQUAL);
+        std::array<VkPipelineShaderStageCreateInfo, 2> skyStages = {
+            loadShader(getShadersPath() + "downhill/sky.vert.spv", VK_SHADER_STAGE_VERTEX_BIT),
+            loadShader(getShadersPath() + "downhill/sky.frag.spv", VK_SHADER_STAGE_FRAGMENT_BIT)
+        };
+        pipelineCI.pVertexInputState = &viEmpty;
+        pipelineCI.pDepthStencilState = &skyDepth;
+        pipelineCI.pStages = skyStages.data();
+        VK_CHECK_RESULT(vkCreateGraphicsPipelines(device, pipelineCache, 1, &pipelineCI, nullptr, &skyPipeline));
+
+        // Shadow Pass Pipelines
         auto shadowRaster = vks::initializers::pipelineRasterizationStateCreateInfo(VK_POLYGON_MODE_FILL, VK_CULL_MODE_NONE, VK_FRONT_FACE_COUNTER_CLOCKWISE, 0);
         shadowRaster.depthBiasEnable = VK_TRUE;
 
@@ -499,13 +514,13 @@ public:
         glm::vec3 upVec(0.0f, 1.0f, 0.0f);
 
         if (chaseCamera) {
-            targetCamPos = bike.pos - fwd * 4.4f + glm::vec3(0.0f, 1.85f, 0.0f);
-            float groundUnderCam = terrain.sample(targetCamPos.x, targetCamPos.z).height + 0.8f;
+            targetCamPos = bike.pos - fwd * 3.8f + glm::vec3(0.0f, 1.45f, 0.0f);
+            float groundUnderCam = terrain.sample(targetCamPos.x, targetCamPos.z).height + 0.7f;
             if (targetCamPos.y < groundUnderCam) targetCamPos.y = groundUnderCam;
-            targetLookAt = bike.pos + fwd * 6.0f + glm::vec3(0.0f, 0.6f, 0.0f);
+            targetLookAt = bike.pos + fwd * 6.5f + glm::vec3(0.0f, 0.55f, 0.0f);
         } else {
-            targetCamPos = bike.pos + glm::vec3(0.0f, 0.92f, 0.0f) + fwd * 0.15f;
-            targetLookAt = targetCamPos + fwd * 14.0f - glm::vec3(0.0f, 1.1f, 0.0f);
+            targetCamPos = bike.pos + glm::vec3(0.0f, 0.96f, 0.0f) + fwd * 0.22f;
+            targetLookAt = targetCamPos + fwd * 14.0f - glm::vec3(0.0f, 1.15f, 0.0f);
             upVec = glm::normalize(glm::vec3(0.0f, 1.0f, 0.0f) + right * (bike.roll * 0.35f));
         }
 
@@ -514,7 +529,7 @@ public:
             smoothedLookAt = targetLookAt;
             camInitialized = true;
         } else {
-            float posLerp = std::min(1.0f, dt * (chaseCamera ? 9.0f : 28.0f));
+            float posLerp = std::min(1.0f, dt * (chaseCamera ? 10.0f : 28.0f));
             float lookLerp = std::min(1.0f, dt * 18.0f);
             smoothedCamPos = glm::mix(smoothedCamPos, targetCamPos, posLerp);
             smoothedLookAt = glm::mix(smoothedLookAt, targetLookAt, lookLerp);
@@ -527,9 +542,9 @@ public:
         uniformData.projection = glm::perspective(glm::radians(fov), aspect, 0.15f, 1600.0f);
         uniformData.projection[1][1] *= -1.0f;
         uniformData.view = glm::lookAt(smoothedCamPos, smoothedLookAt, upVec);
+        uniformData.invViewProj = glm::inverse(uniformData.projection * uniformData.view);
         uniformData.cameraPos = glm::vec4(smoothedCamPos, 1.0f);
 
-        // Kierunek słońca z kątów elewacji i azymutu
         float elRad = glm::radians(sunElevation);
         float azRad = glm::radians(sunAzimuth);
         glm::vec3 sunDir = glm::normalize(glm::vec3(
@@ -540,7 +555,6 @@ public:
         uniformData.sunDir = glm::vec4(sunDir, elapsedTime);
         uniformData.shadowParams = glm::vec4(enableShadows ? 1.0f : 0.0f, 0.0f, 0.0f, 0.0f);
 
-        // Macierz widoku światła podążająca za rowerzystą + texel snapping
         glm::vec3 focus = bike.pos + glm::vec3(std::sin(bike.yaw), 0.0f, std::cos(bike.yaw)) * 28.0f;
         float halfExtent = 95.0f;
         glm::mat4 lightView = glm::lookAt(focus + sunDir * 190.0f, focus, glm::vec3(0.0f, 1.0f, 0.0f));
@@ -557,7 +571,6 @@ public:
         lightProj[3] += roundOffset;
 
         uniformData.lightSpaceMatrix = lightProj * lightView;
-
         memcpy(uniformBuffers[currentBuffer].mapped, &uniformData, sizeof(UniformData));
     }
 
@@ -584,8 +597,9 @@ public:
         VK_CHECK_RESULT(vkBeginCommandBuffer(cmdBuffer, &cmdBufInfo));
 
         glm::mat4 identity(1.0f);
+        glm::mat4 bikeMat = bike.getModelMatrix();
 
-        // --- PASS 1: Shadow Map ze słońca ---
+        // --- PASS 1: Shadow Map ---
         if (enableShadows) {
             VkClearValue shadowClear{};
             shadowClear.depthStencil = { 1.0f, 0 };
@@ -609,10 +623,12 @@ public:
 
             vkCmdBindPipeline(cmdBuffer, VK_PIPELINE_BIND_POINT_GRAPHICS, shadow.pipeline);
             drawNonInstanced(cmdBuffer, shadow.pipelineLayout, terrainMesh, identity);
-            drawNonInstanced(cmdBuffer, shadow.pipelineLayout, sceneryMesh, identity);
-            drawNonInstanced(cmdBuffer, shadow.pipelineLayout, bikeMesh, bike.getModelMatrix());
+            drawNonInstanced(cmdBuffer, shadow.pipelineLayout, gatesMesh, identity);
+            drawNonInstanced(cmdBuffer, shadow.pipelineLayout, bikeMesh, bikeMat);
+            drawNonInstanced(cmdBuffer, shadow.pipelineLayout, riderMesh, bikeMat);
 
             vkCmdBindPipeline(cmdBuffer, VK_PIPELINE_BIND_POINT_GRAPHICS, shadow.instancedPipeline);
+            drawInstanced(cmdBuffer, treesMesh);
             drawInstanced(cmdBuffer, rocksMesh);
             drawInstanced(cmdBuffer, bushesMesh);
             drawInstanced(cmdBuffer, spectatorsMesh);
@@ -620,7 +636,7 @@ public:
             vkCmdEndRenderPass(cmdBuffer);
         }
 
-        // --- PASS 2: Główna scena + HUD ---
+        // --- PASS 2: Główna scena + niebo + HUD ---
         VkClearValue clearValues[2]{};
         clearValues[0].color = defaultClearColor;
         clearValues[1].depthStencil = { 1.0f, 0 };
@@ -643,13 +659,21 @@ public:
 
         vkCmdBindPipeline(cmdBuffer, VK_PIPELINE_BIND_POINT_GRAPHICS, mainPipeline);
         drawNonInstanced(cmdBuffer, pipelineLayout, terrainMesh, identity);
-        drawNonInstanced(cmdBuffer, pipelineLayout, sceneryMesh, identity);
-        drawNonInstanced(cmdBuffer, pipelineLayout, bikeMesh, bike.getModelMatrix());
+        drawNonInstanced(cmdBuffer, pipelineLayout, gatesMesh, identity);
+        drawNonInstanced(cmdBuffer, pipelineLayout, bikeMesh, bikeMat);
+        if (chaseCamera) {
+            drawNonInstanced(cmdBuffer, pipelineLayout, riderMesh, bikeMat);
+        }
 
         vkCmdBindPipeline(cmdBuffer, VK_PIPELINE_BIND_POINT_GRAPHICS, instancedPipeline);
+        drawInstanced(cmdBuffer, treesMesh);
         drawInstanced(cmdBuffer, rocksMesh);
         drawInstanced(cmdBuffer, bushesMesh);
         drawInstanced(cmdBuffer, spectatorsMesh);
+
+        // Niebo na końcu (early-Z pomija zasłonięte piksele!)
+        vkCmdBindPipeline(cmdBuffer, VK_PIPELINE_BIND_POINT_GRAPHICS, skyPipeline);
+        vkCmdDraw(cmdBuffer, 3, 1, 0, 0);
 
         drawUI(cmdBuffer);
         vkCmdEndRenderPass(cmdBuffer);
@@ -690,8 +714,9 @@ public:
             }
             float progress = std::clamp((bike.pos.z - Terrain::START_Z) / (Terrain::FINISH_Z - Terrain::START_Z) * 100.0f, 0.0f, 100.0f);
             overlay->text("Track: %.0f %% (%s)", progress, bike.onTrail ? "TRAIL" : "OFF-TRAIL");
-            overlay->text("Instanced: %u rocks, %u bushes, %u fans",
-                          rocksMesh.instanceCount, bushesMesh.instanceCount, spectatorsMesh.instanceCount);
+            overlay->text("Instanced: %u trees, %u rocks, %u bushes, %u fans",
+                          treesMesh.instanceCount, rocksMesh.instanceCount,
+                          bushesMesh.instanceCount, spectatorsMesh.instanceCount);
             if (!bike.frontGrounded && !bike.rearGrounded) {
                 overlay->text("AIRBORNE! %.2f s", bike.airTime);
             } else if (bike.lastJumpAirTime > 0.25f) {
