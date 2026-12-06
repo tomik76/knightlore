@@ -10,7 +10,12 @@ struct DownhillVertex {
     glm::vec3 pos;
     glm::vec3 normal;
     glm::vec3 color;
-    float surfaceType; // 0 = ubita trasa, 1 = trawa/las, 2 = skała, 3 = obiekt/rower/bramka
+    float surfaceType; // 0 = trasa, 1 = trawa, 2 = skała, 3 = obiekt, 4 = widownia (animowana)
+};
+
+struct InstanceData {
+    glm::vec4 posScale; // xyz = pozycja na świecie, w = skala
+    glm::vec4 rotColor; // x = obrót Y (rad), yzw = kolor/tint RGB
 };
 
 struct TreeCollider {
@@ -33,7 +38,7 @@ public:
     struct SampleResult {
         float height;
         glm::vec3 normal;
-        float trailFactor; // 1.0 = środek ścieżki, 0.0 = poza trasą
+        float trailFactor;
     };
 
     std::vector<float> heights;
@@ -94,18 +99,15 @@ private:
     }
 
     static float jumpProfile(float z) {
-        // Strefy hopek wzdłuż trasy
         static constexpr float jumpPositions[] = { 170.0f, 320.0f, 470.0f, 640.0f, 810.0f, 970.0f, 1110.0f };
         float boost = 0.0f;
         for (float jz : jumpPositions) {
             float dz = z - jz;
             if (dz > -14.0f && dz < 8.0f) {
                 if (dz <= 0.0f) {
-                    // Płynny najazd (lip)
                     float t = (dz + 14.0f) / 14.0f;
                     boost += 2.6f * std::pow(t, 1.7f);
                 } else {
-                    // Przepaść / lądowisko
                     float t = dz / 8.0f;
                     boost += 2.6f * std::max(0.0f, 1.0f - t * 2.2f);
                 }
@@ -115,11 +117,9 @@ private:
     }
 
     float computeHeightAt(float x, float z, float& outTrail) const {
-        // Główny spadek góry w dół +Z
         float baseMountain = 320.0f - 0.21f * z - 0.000035f * z * z;
         float hills = fbm(x * 0.007f, z * 0.007f) * 26.0f + fbm(x * 0.025f, z * 0.025f) * 4.5f;
 
-        // Korytarz trasy
         float cx = trailCenterX(z);
         float distFromCenter = x - cx;
         float absDist = std::abs(distFromCenter);
@@ -127,20 +127,15 @@ private:
         float trailHalfWidth = 5.2f;
         outTrail = 1.0f - smoothstep(trailHalfWidth * 0.65f, trailHalfWidth + 4.5f, absDist);
 
-        // Wygładzona wysokość osi trasy (bez ostrych bocznych wzgórz)
         float trailBase = baseMountain + fbm(cx * 0.007f, z * 0.007f) * 18.0f;
 
-        // Bandy na zakrętach (berms) podnoszą zewnętrzną krawędź ścieżki
         float curv = trailCurvatureX(z);
         float outerSide = (curv > 0.0f) ? -distFromCenter : distFromCenter;
         float bermFactor = smoothstep(0.0f, trailHalfWidth, outerSide) * (1.0f - smoothstep(trailHalfWidth, trailHalfWidth + 4.0f, absDist));
         float bermHeight = bermFactor * std::min(2.6f, std::abs(curv) * 260.0f);
 
-        // Delikatne wyżłobienie koryta trasy + wybicia (hopki)
         float groove = -0.7f * (1.0f - smoothstep(0.0f, trailHalfWidth, absDist));
         float jumps = jumpProfile(z) * (1.0f - smoothstep(trailHalfWidth * 0.8f, trailHalfWidth + 2.5f, absDist));
-
-        // Ściany kanionu / zbocza po bokach
         float valleyWall = std::pow(std::max(0.0f, absDist - 12.0f) * 0.032f, 1.5f) * 8.0f;
 
         float trailElevation = trailBase + groove + bermHeight + jumps;
@@ -153,7 +148,6 @@ public:
     void buildMesh(std::vector<DownhillVertex>& outVertices, std::vector<uint32_t>& outIndices) {
         heights.resize((GRID_X + 1) * (GRID_Z + 1));
         trailMask.resize((GRID_X + 1) * (GRID_Z + 1));
-
         outVertices.resize((GRID_X + 1) * (GRID_Z + 1));
 
         for (int gz = 0; gz <= GRID_Z; ++gz) {
@@ -173,7 +167,6 @@ public:
             }
         }
 
-        // Wyliczanie normalnych i kolorów nawierzchni
         for (int gz = 0; gz <= GRID_Z; ++gz) {
             for (int gx = 0; gx <= GRID_X; ++gx) {
                 int idx = gz * (GRID_X + 1) + gx;
@@ -206,7 +199,6 @@ public:
                 glm::vec3 col = glm::mix(grassColor, rockColor, rockBlend);
                 col = glm::mix(col, dirtColor, trail);
 
-                // Pasy startu i mety na ziemi
                 if (std::abs(z - START_Z) < 1.8f && trail > 0.45f) {
                     col = glm::vec3(0.92f, 0.88f, 0.20f);
                 } else if (std::abs(z - FINISH_Z) < 2.2f && trail > 0.45f) {
@@ -227,13 +219,8 @@ public:
                 uint32_t i2 = i0 + (GRID_X + 1);
                 uint32_t i3 = i2 + 1;
 
-                outIndices.push_back(i0);
-                outIndices.push_back(i2);
-                outIndices.push_back(i1);
-
-                outIndices.push_back(i1);
-                outIndices.push_back(i2);
-                outIndices.push_back(i3);
+                outIndices.push_back(i0); outIndices.push_back(i2); outIndices.push_back(i1);
+                outIndices.push_back(i1); outIndices.push_back(i2); outIndices.push_back(i3);
             }
         }
     }
@@ -274,8 +261,7 @@ public:
     }
 
     static void appendBox(std::vector<DownhillVertex>& verts, std::vector<uint32_t>& inds,
-                          glm::vec3 minP, glm::vec3 maxP, glm::vec3 color) {
-        uint32_t base = static_cast<uint32_t>(verts.size());
+                          glm::vec3 minP, glm::vec3 maxP, glm::vec3 color, float surfaceType = 3.0f) {
         glm::vec3 p[8] = {
             {minP.x, minP.y, minP.z}, {maxP.x, minP.y, minP.z},
             {maxP.x, maxP.y, minP.z}, {minP.x, maxP.y, minP.z},
@@ -284,14 +270,13 @@ public:
         };
         auto addFace = [&](int a, int b, int c, int d, glm::vec3 n) {
             uint32_t fBase = static_cast<uint32_t>(verts.size());
-            verts.push_back({p[a], n, color, 3.0f});
-            verts.push_back({p[b], n, color, 3.0f});
-            verts.push_back({p[c], n, color, 3.0f});
-            verts.push_back({p[d], n, color, 3.0f});
+            verts.push_back({p[a], n, color, surfaceType});
+            verts.push_back({p[b], n, color, surfaceType});
+            verts.push_back({p[c], n, color, surfaceType});
+            verts.push_back({p[d], n, color, surfaceType});
             inds.push_back(fBase + 0); inds.push_back(fBase + 1); inds.push_back(fBase + 2);
             inds.push_back(fBase + 0); inds.push_back(fBase + 2); inds.push_back(fBase + 3);
         };
-        (void)base;
         addFace(0, 1, 2, 3, {0, 0, -1});
         addFace(5, 4, 7, 6, {0, 0,  1});
         addFace(4, 0, 3, 7, {-1, 0, 0});
@@ -301,9 +286,9 @@ public:
     }
 
     static void appendCone(std::vector<DownhillVertex>& verts, std::vector<uint32_t>& inds,
-                           glm::vec3 baseCenter, float radius, float height, int segs, glm::vec3 color) {
+                           glm::vec3 baseCenter, float radius, float height, int segs, glm::vec3 color, float surfaceType = 3.0f) {
         uint32_t tipIdx = static_cast<uint32_t>(verts.size());
-        verts.push_back({baseCenter + glm::vec3(0.0f, height, 0.0f), {0, 1, 0}, color * 1.15f, 3.0f});
+        verts.push_back({baseCenter + glm::vec3(0.0f, height, 0.0f), {0, 1, 0}, color * 1.15f, surfaceType});
 
         uint32_t ringStart = static_cast<uint32_t>(verts.size());
         for (int i = 0; i < segs; ++i) {
@@ -312,7 +297,7 @@ public:
             float cz = std::sin(ang);
             glm::vec3 pos = baseCenter + glm::vec3(cx * radius, 0.0f, cz * radius);
             glm::vec3 n = glm::normalize(glm::vec3(cx, radius / height, cz));
-            verts.push_back({pos, n, color, 3.0f});
+            verts.push_back({pos, n, color, surfaceType});
         }
         for (int i = 0; i < segs; ++i) {
             uint32_t next = (i + 1) % segs;
@@ -322,6 +307,78 @@ public:
         }
     }
 
+    // --- Meshe pod GPU Instancing (w lokalnym układzie wokół (0,0,0)) ---
+
+    static void buildRockMesh(std::vector<DownhillVertex>& verts, std::vector<uint32_t>& inds) {
+        // Kanciasty, wielościanowy głaz (kopuła z nieregularnych brył)
+        const int segs = 7;
+        const int rings = 3;
+        std::vector<glm::vec3> ringPts;
+
+        for (int r = 0; r <= rings; ++r) {
+            float v = static_cast<float>(r) / rings;
+            float y = -0.15f + std::sin(v * 1.570796f) * 0.95f;
+            float rad = std::cos(v * 1.45f) * 0.85f;
+            for (int s = 0; s < segs; ++s) {
+                float a = (static_cast<float>(s) / segs) * 6.2831853f;
+                float jitter = 0.78f + 0.38f * hash2D(r * 13 + s, s * 7 + 3);
+                float px = std::cos(a) * rad * jitter;
+                float pz = std::sin(a) * rad * jitter;
+                ringPts.emplace_back(px, y * (0.85f + 0.25f * hash2D(s, r)), pz);
+            }
+        }
+
+        for (int r = 0; r < rings; ++r) {
+            for (int s = 0; s < segs; ++s) {
+                int ns = (s + 1) % segs;
+                glm::vec3 p00 = ringPts[r * segs + s];
+                glm::vec3 p10 = ringPts[r * segs + ns];
+                glm::vec3 p01 = ringPts[(r + 1) * segs + s];
+                glm::vec3 p11 = ringPts[(r + 1) * segs + ns];
+
+                glm::vec3 n1 = glm::normalize(glm::cross(p01 - p00, p10 - p00));
+                glm::vec3 n2 = glm::normalize(glm::cross(p11 - p10, p01 - p10));
+                glm::vec3 col(0.55f + 0.12f * hash2D(r, s));
+
+                uint32_t base = static_cast<uint32_t>(verts.size());
+                verts.push_back({p00, n1, col, 3.0f});
+                verts.push_back({p10, n1, col, 3.0f});
+                verts.push_back({p01, n1, col, 3.0f});
+                inds.push_back(base); inds.push_back(base + 1); inds.push_back(base + 2);
+
+                base = static_cast<uint32_t>(verts.size());
+                verts.push_back({p10, n2, col * 0.95f, 3.0f});
+                verts.push_back({p11, n2, col * 0.95f, 3.0f});
+                verts.push_back({p01, n2, col * 0.95f, 3.0f});
+                inds.push_back(base); inds.push_back(base + 1); inds.push_back(base + 2);
+            }
+        }
+    }
+
+    static void buildBushMesh(std::vector<DownhillVertex>& verts, std::vector<uint32_t>& inds) {
+        // Kępa krzaka złożona z 5 nachodzących stożków/kopuł
+        appendCone(verts, inds, { 0.00f, -0.10f,  0.00f}, 0.85f, 1.15f, 7, {0.16f, 0.36f, 0.12f}, 3.0f);
+        appendCone(verts, inds, { 0.42f, -0.10f,  0.22f}, 0.62f, 0.85f, 6, {0.19f, 0.41f, 0.14f}, 3.0f);
+        appendCone(verts, inds, {-0.40f, -0.10f,  0.25f}, 0.58f, 0.80f, 6, {0.14f, 0.32f, 0.10f}, 3.0f);
+        appendCone(verts, inds, { 0.25f, -0.10f, -0.38f}, 0.60f, 0.88f, 6, {0.18f, 0.39f, 0.13f}, 3.0f);
+        appendCone(verts, inds, {-0.30f, -0.10f, -0.32f}, 0.55f, 0.78f, 6, {0.21f, 0.44f, 0.15f}, 3.0f);
+    }
+
+    static void buildSpectatorMesh(std::vector<DownhillVertex>& verts, std::vector<uint32_t>& inds) {
+        // Nogi (ciemne spodnie)
+        appendBox(verts, inds, {-0.18f, 0.00f, -0.10f}, {-0.03f, 0.78f, 0.10f}, {0.16f, 0.18f, 0.24f}, 4.0f);
+        appendBox(verts, inds, { 0.03f, 0.00f, -0.10f}, { 0.18f, 0.78f, 0.10f}, {0.16f, 0.18f, 0.24f}, 4.0f);
+        // Tułów (czysty biały -> w shaderze kolorowany kolorem kurtki z instancji!)
+        appendBox(verts, inds, {-0.23f, 0.78f, -0.13f}, { 0.23f, 1.44f, 0.13f}, {1.00f, 1.00f, 1.00f}, 4.0f);
+        // Podniesione ręce kibicujące
+        appendBox(verts, inds, {-0.36f, 1.25f, -0.07f}, {-0.23f, 1.82f, 0.07f}, {1.00f, 1.00f, 1.00f}, 4.0f);
+        appendBox(verts, inds, { 0.23f, 1.25f, -0.07f}, { 0.36f, 1.82f, 0.07f}, {1.00f, 1.00f, 1.00f}, 4.0f);
+        // Głowa
+        appendBox(verts, inds, {-0.13f, 1.46f, -0.13f}, { 0.13f, 1.73f, 0.13f}, {0.88f, 0.72f, 0.60f}, 4.0f);
+        // Czapka / kask
+        appendBox(verts, inds, {-0.14f, 1.67f, -0.14f}, { 0.14f, 1.79f, 0.14f}, {1.00f, 1.00f, 1.00f}, 4.0f);
+    }
+
     void buildScenery(std::vector<DownhillVertex>& outVertices, std::vector<uint32_t>& outIndices) {
         trees.clear();
 
@@ -329,7 +386,7 @@ public:
         for (int i = 0; i < 650; ++i) {
             float rz = 25.0f + hash2D(i, 11) * (FINISH_Z + 60.0f);
             float side = (hash2D(i, 23) > 0.5f) ? 1.0f : -1.0f;
-            float offset = 8.5f + std::pow(hash2D(i, 37), 1.3f) * 140.0f;
+            float offset = 9.0f + std::pow(hash2D(i, 37), 1.3f) * 140.0f;
             float rx = trailCenterX(rz) + side * offset;
 
             if (rx < ORIGIN_X + 10.0f || rx > -ORIGIN_X - 10.0f) continue;
@@ -340,13 +397,11 @@ public:
             float scale = 0.85f + hash2D(i, 51) * 0.9f;
             glm::vec3 basePos(rx, s.height - 0.3f, rz);
 
-            // Pień
             appendBox(outVertices, outIndices,
                       basePos + glm::vec3(-0.28f * scale, 0.0f, -0.28f * scale),
                       basePos + glm::vec3( 0.28f * scale, 2.8f * scale,  0.28f * scale),
                       glm::vec3(0.26f, 0.16f, 0.09f));
 
-            // 3 piętra korony świerka
             appendCone(outVertices, outIndices, basePos + glm::vec3(0.0f, 2.2f * scale, 0.0f), 2.5f * scale, 4.2f * scale, 7, glm::vec3(0.07f, 0.24f, 0.09f));
             appendCone(outVertices, outIndices, basePos + glm::vec3(0.0f, 4.6f * scale, 0.0f), 2.0f * scale, 3.8f * scale, 7, glm::vec3(0.08f, 0.28f, 0.11f));
             appendCone(outVertices, outIndices, basePos + glm::vec3(0.0f, 6.8f * scale, 0.0f), 1.3f * scale, 3.2f * scale, 7, glm::vec3(0.10f, 0.33f, 0.13f));
@@ -383,6 +438,101 @@ public:
             glm::vec3 minBanner(std::min(leftPos.x, rightPos.x) - 0.3f, topY - 0.7f, std::min(leftPos.z, rightPos.z) - 0.3f);
             glm::vec3 maxBanner(std::max(leftPos.x, rightPos.x) + 0.3f, topY + 0.2f, std::max(leftPos.z, rightPos.z) + 0.3f);
             appendBox(outVertices, outIndices, minBanner, maxBanner, gateColors[g]);
+        }
+    }
+
+    void generateInstances(std::vector<InstanceData>& outRocks,
+                           std::vector<InstanceData>& outBushes,
+                           std::vector<InstanceData>& outSpectators) {
+        outRocks.clear();
+        outBushes.clear();
+        outSpectators.clear();
+
+        // 1. Kamienie i głazy (~750 instancji)
+        for (int i = 0; i < 750; ++i) {
+            float rz = 20.0f + hash2D(i, 101) * (FINISH_Z + 60.0f);
+            float side = (hash2D(i, 103) > 0.5f) ? 1.0f : -1.0f;
+            // Część kamieni tuż przy krawędzi trasy (4.8 - 10 m), część dalej na zboczach
+            bool nearTrail = (i % 3 != 0);
+            float offset = nearTrail
+                ? (4.8f + hash2D(i, 107) * 6.5f)
+                : (11.0f + std::pow(hash2D(i, 109), 1.4f) * 110.0f);
+            float rx = trailCenterX(rz) + side * offset;
+            if (rx < ORIGIN_X + 8.0f || rx > -ORIGIN_X - 8.0f) continue;
+
+            SampleResult s = sample(rx, rz);
+            if (s.trailFactor > 0.52f) continue;
+
+            float scale = nearTrail
+                ? (0.45f + hash2D(i, 113) * 1.15f)
+                : (0.90f + hash2D(i, 113) * 2.20f);
+            float yaw = hash2D(i, 127) * 6.2831853f;
+            float shade = 0.72f + hash2D(i, 131) * 0.38f;
+            glm::vec3 tint(shade, shade * 0.98f, shade * 0.94f);
+
+            outRocks.push_back({ {rx, s.height - 0.15f * scale, rz, scale}, {yaw, tint.r, tint.g, tint.b} });
+
+            // Większe głazy przy krawędzi trasy mają też kolizję z rowerem
+            if (scale > 0.85f && nearTrail) {
+                trees.push_back({ rx, rz, 0.75f * scale });
+            }
+        }
+
+        // 2. Krzaki (~900 instancji)
+        for (int i = 0; i < 900; ++i) {
+            float rz = 18.0f + hash2D(i, 211) * (FINISH_Z + 70.0f);
+            float side = (hash2D(i, 223) > 0.5f) ? 1.0f : -1.0f;
+            float offset = 5.4f + std::pow(hash2D(i, 227), 1.6f) * 95.0f;
+            float rx = trailCenterX(rz) + side * offset;
+            if (rx < ORIGIN_X + 8.0f || rx > -ORIGIN_X - 8.0f) continue;
+
+            SampleResult s = sample(rx, rz);
+            if (s.trailFactor > 0.35f || s.normal.y < 0.65f) continue;
+
+            float scale = 0.75f + hash2D(i, 233) * 1.35f;
+            float yaw = hash2D(i, 239) * 6.2831853f;
+            float gTint = 0.82f + hash2D(i, 241) * 0.38f;
+
+            outBushes.push_back({ {rx, s.height - 0.1f, rz, scale}, {yaw, gTint * 0.95f, gTint, gTint * 0.85f} });
+        }
+
+        // 3. Widownia (start, hopki, międzyczasy, wielki tłum na mecie!)
+        static constexpr float crowdZones[] = {
+            START_Z, 170.0f, 320.0f, 420.0f, 470.0f, 640.0f, 820.0f, 970.0f, 1110.0f, FINISH_Z
+        };
+        static const glm::vec3 jacketPalette[] = {
+            {0.92f, 0.18f, 0.18f}, // czerwień
+            {0.15f, 0.52f, 0.95f}, // niebieski
+            {0.96f, 0.80f, 0.12f}, // żółty
+            {0.95f, 0.45f, 0.10f}, // pomarańczowy
+            {0.20f, 0.82f, 0.45f}, // zielony
+            {0.85f, 0.25f, 0.82f}, // magenta
+            {0.94f, 0.94f, 0.96f}  // biały
+        };
+
+        int specIdx = 0;
+        for (size_t zIdx = 0; zIdx < sizeof(crowdZones) / sizeof(crowdZones[0]); ++zIdx) {
+            float centerZ = crowdZones[zIdx];
+            bool isFinish = (centerZ >= FINISH_Z - 1.0f);
+            int count = isFinish ? 140 : 32;
+            float zSpread = isFinish ? 28.0f : 18.0f;
+
+            for (int k = 0; k < count; ++k) {
+                float dz = (hash2D(specIdx, 307) - 0.5f) * 2.0f * zSpread;
+                float rz = centerZ + dz;
+                float side = (hash2D(specIdx, 311) > 0.5f) ? 1.0f : -1.0f;
+                float distFromTrail = 6.2f + hash2D(specIdx, 313) * (isFinish ? 7.5f : 3.8f);
+                float rx = trailCenterX(rz) + side * distFromTrail;
+
+                SampleResult s = sample(rx, rz);
+                // Kibic patrzy w stronę środka ścieżki
+                float lookToTrail = std::atan2(trailCenterX(rz) - rx, 0.0f) + (hash2D(specIdx, 317) - 0.5f) * 0.5f;
+                float scale = 0.90f + hash2D(specIdx, 331) * 0.22f;
+                glm::vec3 jCol = jacketPalette[specIdx % 7];
+
+                outSpectators.push_back({ {rx, s.height - 0.05f, rz, scale}, {lookToTrail, jCol.r, jCol.g, jCol.b} });
+                ++specIdx;
+            }
         }
     }
 };
