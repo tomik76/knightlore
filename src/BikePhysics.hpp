@@ -249,7 +249,7 @@ private:
             roll += (targetRoll - roll) * std::min(1.0f, dt * 8.0f);
 
             // Bunny Hop!
-            if (doJump) {
+            if (doJumpPressed) {
                 vel.y += params.bunnyHopVel;
                 pos.y += 0.06f;
             }
