@@ -31,7 +31,8 @@ set(KTX_SOURCES
 )
 
 add_library(base STATIC ${BASE_SRC} ${KTX_SOURCES})
-target_link_libraries(base Vulkan::Vulkan Threads::Threads ${XCB_LIBRARIES})
+target_compile_definitions(base PUBLIC VK_USE_PLATFORM_XCB_KHR)
+target_link_libraries(base PUBLIC xcb Vulkan::Vulkan Threads::Threads ${XCB_LIBRARIES})
 
 file(GLOB APP_SRC src/*.cpp)
 add_executable(app ${APP_SRC})
