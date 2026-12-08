@@ -8,6 +8,9 @@ layout (set = 0, binding = 0) uniform UBO {
     vec4 cameraPos;
     vec4 sunDir;
     vec4 shadowParams;
+    vec4 emitterPos;
+    vec4 emitterVel;
+    vec4 renderParams;
 } ubo;
 
 layout (location = 0) out vec3 outRayDir;

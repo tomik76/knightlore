@@ -11,8 +11,11 @@ layout (set = 0, binding = 0) uniform UBO {
     mat4 invViewProj;
     mat4 lightSpaceMatrix;
     vec4 cameraPos;
-    vec4 sunDir;       // xyz = kierunek do słońca, w = czas (s)
-    vec4 shadowParams; // x = siła cienia
+    vec4 sunDir;
+    vec4 shadowParams;
+    vec4 emitterPos;
+    vec4 emitterVel;
+    vec4 renderParams;
 } ubo;
 
 layout (push_constant) uniform PushConsts {

@@ -4,26 +4,28 @@
 #include <glm/gtc/matrix_transform.hpp>
 #include <algorithm>
 #include <cmath>
+#include <vector>
+#include <cstdint>
 
 struct BikeParams {
     float gravity = 12.0f;
-    float pedalForce = 8.0f;
+    float pedalForce = 8.5f;
     float brakeForce = 20.0f;
     float suspStiffness = 62.0f;
     float suspDamping = 10.5f;
     float maxTravel = 0.24f;
     float lateralGrip = 11.5f;
     float steerSpeed = 2.0f;
-    float bunnyHopVel = 5.2f;
+    float bunnyHopVel = 5.4f;
 };
 
 struct BikeState {
     glm::vec3 pos{ 0.0f, 0.0f, 0.0f };
     glm::vec3 vel{ 0.0f, 0.0f, 0.0f };
 
-    float yaw = 0.0f;       // 0 = +Z
-    float pitch = 0.0f;     // >0 = przód w dół
-    float roll = 0.0f;      // przechył w zakręcie
+    float yaw = 0.0f;
+    float pitch = 0.0f;
+    float roll = 0.0f;
     float steer = 0.0f;
 
     float frontTravel = 0.0f;
@@ -39,6 +41,10 @@ struct BikeState {
     bool finished = false;
     bool onTrail = true;
 
+    // Dane dla GPU emiterów kurzu
+    glm::vec3 rearWheelContact{ 0.0f };
+    float roostIntensity = 0.0f;
+
     float speedKmh() const {
         return glm::length(vel) * 3.6f;
     }
@@ -52,7 +58,7 @@ struct BikeState {
         auto s = terrain.sample(startX, startZ);
         pos = glm::vec3(startX, s.height + 0.72f, startZ);
         vel = glm::vec3(0.0f, 0.0f, 0.0f);
-        pitch = 0.20f;
+        pitch = 0.22f;
         roll = 0.0f;
         steer = 0.0f;
         frontTravel = 0.0f;
@@ -65,6 +71,8 @@ struct BikeState {
         runActive = false;
         finished = false;
         onTrail = true;
+        rearWheelContact = pos;
+        roostIntensity = 0.0f;
     }
 
     void step(float dt, const Terrain& terrain, const BikeParams& params,
@@ -72,7 +80,6 @@ struct BikeState {
         dt = std::clamp(dt, 0.0f, 0.04f);
         if (dt <= 0.0001f) return;
 
-        // Timery przejazdu
         if (!runActive && !finished && pos.z > Terrain::START_Z) {
             runActive = true;
         }
@@ -101,6 +108,20 @@ struct BikeState {
         } else {
             airTime = 0.0f;
         }
+
+        glm::vec3 fwdXZ(std::sin(yaw), 0.0f, std::cos(yaw));
+        glm::vec3 rwPos = pos - fwdXZ * 0.62f;
+        rwPos.y = terrain.sample(rwPos.x, rwPos.z).height + 0.08f;
+        rearWheelContact = rwPos;
+
+        float speed = glm::length(vel);
+        if (rearGrounded && speed > 2.5f) {
+            float baseRoost = std::clamp((speed - 2.5f) / 18.0f, 0.0f, 1.0f);
+            float driftBoost = (brake || std::abs(roll) > 0.20f) ? 1.5f : 0.65f;
+            roostIntensity = std::clamp(baseRoost * driftBoost, 0.0f, 1.0f);
+        } else {
+            roostIntensity = 0.0f;
+        }
     }
 
     glm::mat4 getModelMatrix() const {
@@ -118,7 +139,6 @@ struct BikeState {
         const int tSegs = 10;
         glm::vec3 center(0.0f, -0.35f, zOffset);
 
-        // Opona (torus)
         uint32_t base = static_cast<uint32_t>(verts.size());
         for (int i = 0; i <= rSegs; ++i) {
             float theta = (static_cast<float>(i) / rSegs) * 6.2831853f;
@@ -145,13 +165,11 @@ struct BikeState {
             }
         }
 
-        // Szprychy i tarcza hamulcowa
         for (int i = 0; i < 12; ++i) {
             float a = (static_cast<float>(i) / 12.0f) * 6.2831853f;
             glm::vec3 rimPt = center + glm::vec3(0.0f, std::cos(a) * (tireR - 0.03f), std::sin(a) * (tireR - 0.03f));
             Terrain::appendCylinder(verts, inds, center, rimPt, 0.006f, 0.006f, 4, rimCol, 5.0f, false);
         }
-        // Piasta + tarcza hamulcowa
         Terrain::appendCylinder(verts, inds, center + glm::vec3(-0.07f, 0, 0), center + glm::vec3(0.07f, 0, 0), 0.028f, 0.028f, 10, rimCol, 5.0f);
         Terrain::appendCylinder(verts, inds, center + glm::vec3(-0.055f, 0, 0), center + glm::vec3(-0.048f, 0, 0), 0.11f, 0.11f, 16, {0.72f, 0.74f, 0.78f}, 5.0f);
     }
@@ -159,12 +177,11 @@ struct BikeState {
     static void buildBikeMesh(std::vector<DownhillVertex>& outVertices, std::vector<uint32_t>& outIndices) {
         glm::vec3 frameCol(0.92f, 0.30f, 0.05f);
         glm::vec3 darkMetal(0.16f, 0.17f, 0.19f);
-        glm::vec3 stanchionCol(0.86f, 0.72f, 0.32f); // złote lagi amortyzatora (Kashima!)
+        glm::vec3 stanchionCol(0.86f, 0.72f, 0.32f);
 
         appendWheel(outVertices, outIndices, -0.62f, 0.31f, 0.045f, {0.10f, 0.10f, 0.11f}, {0.72f, 0.74f, 0.78f});
         appendWheel(outVertices, outIndices,  0.62f, 0.32f, 0.045f, {0.10f, 0.10f, 0.11f}, {0.72f, 0.74f, 0.78f});
 
-        // Trójkąt przedni i tylny wahacz (gładkie rury!)
         glm::vec3 bb(0.0f, -0.32f, -0.04f);
         glm::vec3 headBottom(0.0f, 0.18f, 0.38f);
         glm::vec3 headTop(0.0f, 0.34f, 0.32f);
@@ -177,17 +194,14 @@ struct BikeState {
         Terrain::appendCylinder(outVertices, outIndices, bb, seatTop, 0.028f, 0.026f, 10, frameCol, 5.0f);
         Terrain::appendCylinder(outVertices, outIndices, headBottom, headTop, 0.032f, 0.032f, 10, frameCol, 5.0f);
 
-        // Tylny wahacz
         Terrain::appendCylinder(outVertices, outIndices, bb + glm::vec3(-0.04f, 0, 0), rearAxleL, 0.020f, 0.015f, 8, darkMetal, 5.0f);
         Terrain::appendCylinder(outVertices, outIndices, bb + glm::vec3( 0.04f, 0, 0), rearAxleR, 0.020f, 0.015f, 8, darkMetal, 5.0f);
         Terrain::appendCylinder(outVertices, outIndices, seatTop + glm::vec3(-0.03f, -0.05f, 0), rearAxleL, 0.016f, 0.014f, 8, frameCol, 5.0f);
         Terrain::appendCylinder(outVertices, outIndices, seatTop + glm::vec3( 0.03f, -0.05f, 0), rearAxleR, 0.016f, 0.014f, 8, frameCol, 5.0f);
 
-        // Sztyca i wyprofilowane siodełko
         Terrain::appendCylinder(outVertices, outIndices, seatTop, {0.0f, 0.25f, -0.27f}, 0.018f, 0.018f, 8, darkMetal, 5.0f);
         Terrain::appendSphere(outVertices, outIndices, {0.0f, 0.27f, -0.28f}, {0.075f, 0.032f, 0.14f}, 6, 10, {0.14f, 0.14f, 0.15f}, 3.0f);
 
-        // Widelec dwupółkowy (dolne golenie + złote lagi + korona)
         for (float sx : {-0.068f, 0.068f}) {
             glm::vec3 axle(sx, -0.35f, 0.62f);
             glm::vec3 mid(sx, 0.02f, 0.45f);
@@ -197,7 +211,6 @@ struct BikeState {
         }
         Terrain::appendCylinder(outVertices, outIndices, {-0.08f, 0.33f, 0.32f}, {0.08f, 0.33f, 0.32f}, 0.024f, 0.024f, 8, darkMetal, 5.0f);
 
-        // Mostek + gięta kierownica 780mm + gripy
         Terrain::appendCylinder(outVertices, outIndices, headTop, {0.0f, 0.42f, 0.35f}, 0.022f, 0.022f, 8, darkMetal, 5.0f);
         Terrain::appendCylinder(outVertices, outIndices, {-0.38f, 0.43f, 0.31f}, {0.0f, 0.42f, 0.35f}, 0.016f, 0.018f, 8, darkMetal, 5.0f);
         Terrain::appendCylinder(outVertices, outIndices, { 0.38f, 0.43f, 0.31f}, {0.0f, 0.42f, 0.35f}, 0.016f, 0.018f, 8, darkMetal, 5.0f);
@@ -210,26 +223,21 @@ struct BikeState {
         glm::vec3 pantsCol(0.15f, 0.16f, 0.19f);
         glm::vec3 helmetCol(0.90f, 0.20f, 0.10f);
 
-        // Nogi na pedałach w pozycji zjazdowej
         Terrain::appendCylinder(outVertices, outIndices, {-0.11f, -0.30f, -0.05f}, {-0.13f, -0.02f, 0.02f}, 0.06f, 0.075f, 8, pantsCol, 3.0f);
         Terrain::appendCylinder(outVertices, outIndices, {-0.13f, -0.02f,  0.02f}, {-0.11f,  0.34f, -0.24f}, 0.075f, 0.09f, 8, pantsCol, 3.0f);
         Terrain::appendCylinder(outVertices, outIndices, { 0.11f, -0.30f, -0.05f}, { 0.13f, -0.02f, 0.02f}, 0.06f, 0.075f, 8, pantsCol, 3.0f);
         Terrain::appendCylinder(outVertices, outIndices, { 0.13f, -0.02f,  0.02f}, { 0.11f,  0.34f, -0.24f}, 0.075f, 0.09f, 8, pantsCol, 3.0f);
 
-        // Pochylony tułów kolarza + plecak/żółw
         Terrain::appendCylinder(outVertices, outIndices, {0.0f, 0.34f, -0.24f}, {0.0f, 0.78f, 0.05f}, 0.16f, 0.19f, 10, jerseyCol, 3.0f);
         Terrain::appendSphere(outVertices, outIndices, {0.0f, 0.62f, -0.14f}, {0.14f, 0.20f, 0.09f}, 6, 8, {0.12f, 0.12f, 0.13f}, 3.0f);
 
-        // Ramiona na kierownicy
         Terrain::appendCylinder(outVertices, outIndices, {-0.19f, 0.74f, 0.04f}, {-0.27f, 0.56f, 0.19f}, 0.055f, 0.048f, 8, jerseyCol, 3.0f);
         Terrain::appendCylinder(outVertices, outIndices, {-0.27f, 0.56f, 0.19f}, {-0.34f, 0.44f, 0.31f}, 0.048f, 0.040f, 8, {0.18f, 0.18f, 0.20f}, 3.0f);
         Terrain::appendCylinder(outVertices, outIndices, { 0.19f, 0.74f, 0.04f}, { 0.27f, 0.56f, 0.19f}, 0.055f, 0.048f, 8, jerseyCol, 3.0f);
         Terrain::appendCylinder(outVertices, outIndices, { 0.27f, 0.56f, 0.19f}, { 0.34f, 0.44f, 0.31f}, 0.048f, 0.040f, 8, {0.18f, 0.18f, 0.20f}, 3.0f);
 
-        // Kask full-face + gogle
         Terrain::appendSphere(outVertices, outIndices, {0.0f, 0.94f, 0.12f}, {0.135f, 0.145f, 0.155f}, 8, 12, helmetCol, 5.0f);
         Terrain::appendSphere(outVertices, outIndices, {0.0f, 0.94f, 0.21f}, {0.105f, 0.055f, 0.08f}, 5, 8, {0.10f, 0.11f, 0.14f}, 5.0f);
-        // Daszek kasku
         Terrain::appendCylinder(outVertices, outIndices, {0.0f, 1.03f, 0.16f}, {0.0f, 1.01f, 0.30f}, 0.11f, 0.08f, 8, {0.15f, 0.15f, 0.16f}, 5.0f);
     }
 
@@ -240,15 +248,13 @@ private:
         const float wheelBaseHalf = 0.62f;
 
         glm::vec3 fwdXZ(std::sin(yaw), 0.0f, std::cos(yaw));
-        glm::vec3 rightXZ = glm::normalize(glm::cross(fwdXZ, glm::vec3(0.0f, 1.0f, 0.0f))); // dla yaw=0: (-1,0,0)
+        glm::vec3 rightXZ = glm::normalize(glm::cross(fwdXZ, glm::vec3(0.0f, 1.0f, 0.0f)));
 
-        // Wejście skrętu
         float targetSteer = 0.0f;
         if (left) targetSteer += 1.0f;
         if (right) targetSteer -= 1.0f;
         steer += (targetSteer - steer) * std::min(1.0f, dt * 10.0f);
 
-        // Próbkowanie podłoża pod przednim i tylnym kołem
         glm::vec3 frontPos = pos + fwdXZ * wheelBaseHalf;
         glm::vec3 rearPos  = pos - fwdXZ * wheelBaseHalf;
 
@@ -268,36 +274,29 @@ private:
         frontTravel = frontGrounded ? std::clamp(-frontClearance, 0.0f, params.maxTravel) : 0.0f;
         rearTravel  = rearGrounded  ? std::clamp(-rearClearance,  0.0f, params.maxTravel) : 0.0f;
 
-        // Grawitacja
         vel.y -= params.gravity * dt;
 
         if (grounded) {
-            // Normalna średnia stoku pod rowerem
             glm::vec3 groundNormal = glm::normalize(frontS.normal + rearS.normal);
 
-            // Zawieszenie pionowe (sprężyna + tłumienie)
             float avgComp = std::max(0.0f, (targetGroundY + rideHeight) - pos.y);
             if (avgComp > 0.0f) {
                 float suspForce = avgComp * params.suspStiffness - vel.y * params.suspDamping;
                 vel.y += std::max(0.0f, suspForce) * dt;
             }
-            // Twardy ogranicznik dobicia amortyzatora
             float minAllowedY = targetGroundY + rideHeight - params.maxTravel;
             if (pos.y < minAllowedY) {
                 pos.y = minAllowedY;
                 if (vel.y < 0.0f) vel.y = 0.0f;
             }
 
-            // Kierunek stoku wzdłuż przodu roweru
             float slopePitch = std::atan2(rearS.height - frontS.height, wheelBaseHalf * 2.0f);
             pitch += (slopePitch - pitch) * std::min(1.0f, dt * 16.0f);
 
-            // Siła zjazdu z grawitacji po stoku
             glm::vec3 tangentFwd = glm::normalize(fwdXZ - groundNormal * glm::dot(fwdXZ, groundNormal));
             float gravityAlongSlope = glm::dot(glm::vec3(0.0f, -params.gravity, 0.0f), tangentFwd);
             vel += tangentFwd * gravityAlongSlope * dt;
 
-            // Pedałowanie i hamowanie
             float fwdSpeed = glm::dot(vel, fwdXZ);
             if (accel) {
                 float pedalingFalloff = std::max(0.15f, 1.0f - fwdSpeed / 30.0f);
@@ -308,18 +307,15 @@ private:
                 vel += fwdXZ * (brakeDir * params.brakeForce) * dt;
             }
 
-            // Opory toczenia zależne od nawierzchni (ubita ścieżka vs trawa/krzaki)
-            float rollingDrag = onTrail ? 0.045f : 0.35f;
+            float rollingDrag = onTrail ? 0.04f : 0.32f;
             vel.x -= vel.x * rollingDrag * dt;
             vel.z -= vel.z * rollingDrag * dt;
 
-            // Skręcanie i przyczepność boczna opon
             float horizSpeed = glm::length(glm::vec2(vel.x, vel.z));
-            float steerFactor = std::clamp(horizSpeed / 6.0f, 0.2f, 1.3f);
+            float steerFactor = std::clamp(horizSpeed / 6.0f, 0.25f, 1.3f);
             float yawRate = steer * params.steerSpeed * steerFactor;
             yaw += yawRate * dt;
 
-            // Przeliczenie po obrocie
             fwdXZ = glm::vec3(std::sin(yaw), 0.0f, std::cos(yaw));
             rightXZ = glm::normalize(glm::cross(fwdXZ, glm::vec3(0.0f, 1.0f, 0.0f)));
 
@@ -327,17 +323,14 @@ private:
             float effectiveGrip = params.lateralGrip * (brake ? 0.55f : 1.0f) * (onTrail ? 1.0f : 0.65f);
             vel -= rightXZ * latVel * std::min(1.0f, effectiveGrip * dt);
 
-            // Przechył roweru (lean angle)
             float targetRoll = std::clamp(-yawRate * horizSpeed * 0.025f, -0.58f, 0.58f);
             roll += (targetRoll - roll) * std::min(1.0f, dt * 8.0f);
 
-            // Bunny Hop!
             if (jumpPressed) {
                 vel.y += params.bunnyHopVel;
                 pos.y += 0.06f;
             }
         } else {
-            // Kontrola w powietrzu
             if (accel) pitch += 1.4f * dt;
             if (brake) pitch -= 1.4f * dt;
             pitch = std::clamp(pitch, -0.65f, 0.75f);
@@ -346,19 +339,15 @@ private:
             roll += (-steer * 0.35f - roll) * std::min(1.0f, dt * 4.0f);
         }
 
-        // Opór aerodynamiczny
         float speed = glm::length(vel);
-        vel -= vel * (0.0085f * speed) * dt;
+        vel -= vel * (0.0080f * speed) * dt;
 
-        // Integracja pozycji
         pos += vel * dt;
 
-        // Utrzymanie w granicach mapy
         float maxHalfW = (Terrain::GRID_X * Terrain::CELL_SIZE) * 0.5f - 8.0f;
         pos.x = std::clamp(pos.x, -maxHalfW, maxHalfW);
         pos.z = std::clamp(pos.z, 5.0f, Terrain::GRID_Z * Terrain::CELL_SIZE - 15.0f);
 
-        // Kolizje z pniami drzew
         const float bikeRadius = 0.55f;
         for (const auto& t : terrain.trees) {
             float dx = pos.x - t.x;

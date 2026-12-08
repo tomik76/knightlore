@@ -10,9 +10,12 @@ layout (set = 0, binding = 0) uniform UBO {
     vec4 cameraPos;
     vec4 sunDir;
     vec4 shadowParams;
+    vec4 emitterPos;
+    vec4 emitterVel;
+    vec4 renderParams;
 } ubo;
 
-layout (location = 0) out vec4 outFragColor;
+layout (location = 0) out vec4 outHDRColor;
 
 float hash21(vec2 p) {
     p = fract(p * vec2(127.1, 311.7));
@@ -39,34 +42,29 @@ float fbmClouds(vec2 p) {
     return v;
 }
 
-vec3 acesFilmic(vec3 x) {
-    return clamp((x * (2.51 * x + 0.03)) / (x * (2.43 * x + 0.59) + 0.14), 0.0, 1.0);
-}
-
 void main() {
     vec3 dir = normalize(inRayDir);
     vec3 sun = normalize(ubo.sunDir.xyz);
 
     float h = clamp(dir.y, 0.0, 1.0);
-    vec3 zenithCol = vec3(0.08, 0.24, 0.58);
-    vec3 horizonCol = vec3(0.46, 0.64, 0.84);
-    vec3 sky = mix(horizonCol, zenithCol, pow(h, 0.55));
+    vec3 zenithCol = vec3(0.11, 0.28, 0.65);
+    vec3 horizonCol = vec3(0.55, 0.72, 0.92);
+    vec3 sky = mix(horizonCol, zenithCol, pow(h, 0.52));
 
-    // Ciepła poświata słońca i tarcza słoneczna
     float sunCos = max(dot(dir, sun), 0.0);
-    sky += vec3(1.0, 0.85, 0.60) * pow(sunCos, 8.0) * 0.30;
-    sky += vec3(1.4, 1.25, 0.95) * pow(sunCos, 96.0) * 0.65;
-    sky += vec3(3.5, 3.2, 2.5) * smoothstep(0.9993, 0.9997, sunCos);
+    sky += vec3(1.1, 0.88, 0.58) * pow(sunCos, 8.0) * 0.38;
+    sky += vec3(1.8, 1.45, 0.95) * pow(sunCos, 64.0) * 0.75;
+    // Wysokoenergetyczna tarcza słońca HDR (napędza Bloom i God Rays!)
+    sky += vec3(12.0, 10.5, 7.5) * smoothstep(0.9992, 0.9997, sunCos);
 
-    // Delikatne chmury na górskiej wysokości
-    if (dir.y > 0.02) {
-        vec2 cloudUV = dir.xz / (dir.y + 0.18) * 1.4 + vec2(ubo.sunDir.w * 0.008, 0.0);
+    if (dir.y > 0.015) {
+        vec2 cloudUV = dir.xz / (dir.y + 0.16) * 1.35 + vec2(ubo.sunDir.w * 0.007, ubo.sunDir.w * 0.002);
         float c = fbmClouds(cloudUV);
-        float cloudMask = smoothstep(0.48, 0.78, c) * smoothstep(0.02, 0.25, dir.y);
-        vec3 cloudCol = mix(vec3(0.75, 0.80, 0.88), vec3(1.05, 1.02, 0.96), pow(sunCos, 2.0) * 0.5 + 0.5);
-        sky = mix(sky, cloudCol, cloudMask * 0.65);
+        float cloudMask = smoothstep(0.47, 0.76, c) * smoothstep(0.015, 0.22, dir.y);
+        float silverLining = pow(sunCos, 6.0) * 1.4;
+        vec3 cloudCol = mix(vec3(0.70, 0.76, 0.85), vec3(1.45, 1.38, 1.25) + vec3(silverLining), pow(sunCos, 2.0) * 0.5 + 0.5);
+        sky = mix(sky, cloudCol, cloudMask * 0.72);
     }
 
-    vec3 mapped = acesFilmic(sky);
-    outFragColor = vec4(pow(mapped, vec3(1.0 / 2.2)), 1.0);
+    outHDRColor = vec4(sky, 1.0);
 }

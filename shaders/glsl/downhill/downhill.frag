@@ -14,36 +14,24 @@ layout (set = 0, binding = 0) uniform UBO {
     vec4 cameraPos;
     vec4 sunDir;
     vec4 shadowParams;
+    vec4 emitterPos;
+    vec4 emitterVel;
+    vec4 renderParams;
 } ubo;
 
-layout (set = 0, binding = 1) uniform sampler2D shadowMap;
+layout (set = 0, binding = 1) uniform sampler2DShadow shadowMap;
+layout (set = 0, binding = 2) uniform sampler2D dirtAlbedoTex;
+layout (set = 0, binding = 3) uniform sampler2D dirtNormalTex;
+layout (set = 0, binding = 4) uniform sampler2D grassAlbedoTex;
+layout (set = 0, binding = 5) uniform sampler2D grassNormalTex;
+layout (set = 0, binding = 6) uniform sampler2D rockAlbedoTex;
+layout (set = 0, binding = 7) uniform sampler2D rockNormalTex;
+layout (set = 0, binding = 8) uniform sampler2D barkAlbedoTex;
+layout (set = 0, binding = 9) uniform sampler2D barkNormalTex;
 
-layout (location = 0) out vec4 outFragColor;
+layout (location = 0) out vec4 outHDRColor;
 
-float hash21(vec2 p) {
-    p = fract(p * vec2(127.1, 311.7));
-    p += dot(p, p + 34.23);
-    return fract(p.x * p.y);
-}
-
-float smoothNoise(vec2 p) {
-    vec2 i = floor(p);
-    vec2 f = fract(p);
-    f = f * f * (3.0 - 2.0 * f);
-    return mix(mix(hash21(i), hash21(i + vec2(1.0, 0.0)), f.x),
-               mix(hash21(i + vec2(0.0, 1.0)), hash21(i + vec2(1.0, 1.0)), f.x), f.y);
-}
-
-float fbm2(vec2 p) {
-    float v = 0.0;
-    float a = 0.5;
-    for (int i = 0; i < 3; ++i) {
-        v += a * smoothNoise(p);
-        p *= 2.13;
-        a *= 0.5;
-    }
-    return v;
-}
+const float PI = 3.14159265;
 
 float computeShadow(vec4 shadowCoord, vec3 N, vec3 L) {
     vec3 projCoords = shadowCoord.xyz / shadowCoord.w;
@@ -54,25 +42,80 @@ float computeShadow(vec4 shadowCoord, vec3 N, vec3 L) {
         return 1.0;
     }
 
-    float bias = max(0.0016 * (1.0 - max(dot(N, L), 0.0)), 0.0004);
+    float bias = max(0.0012 * (1.0 - max(dot(N, L), 0.0)), 0.0003);
+    float refDepth = currentDepth - bias;
     vec2 texelSize = 1.0 / vec2(textureSize(shadowMap, 0));
 
+    const vec2 offsets[4] = vec2[4](
+        vec2(-0.65, -0.35),
+        vec2( 0.65, -0.35),
+        vec2(-0.35,  0.65),
+        vec2( 0.35,  0.65)
+    );
     float shadow = 0.0;
-    for (int x = -1; x <= 1; ++x) {
-        for (int y = -1; y <= 1; ++y) {
-            float pcfDepth = texture(shadowMap, uv + vec2(x, y) * texelSize).r;
-            shadow += (currentDepth - bias > pcfDepth) ? 0.0 : 1.0;
-        }
+    for (int i = 0; i < 4; ++i) {
+        shadow += texture(shadowMap, vec3(uv + offsets[i] * texelSize * 1.4, refDepth));
     }
-    shadow /= 9.0;
+    shadow *= 0.25;
 
     vec2 edgeDist = min(uv, 1.0 - uv);
-    float edgeFade = smoothstep(0.0, 0.08, min(edgeDist.x, edgeDist.y));
+    float edgeFade = smoothstep(0.0, 0.10, min(edgeDist.x, edgeDist.y));
     return mix(1.0, shadow, edgeFade * ubo.shadowParams.x);
 }
 
-vec3 acesFilmic(vec3 x) {
-    return clamp((x * (2.51 * x + 0.03)) / (x * (2.43 * x + 0.59) + 0.14), 0.0, 1.0);
+// Trójplanarny sampling dla stromych skał i pni drzew (zero rozciągania UV!)
+void sampleTriplanar(sampler2D albTex, sampler2D normTex, vec3 pos, vec3 geomN, float scale,
+                     out vec3 outAlb, out vec3 outNorm, out float outRough) {
+    vec3 blend = abs(geomN);
+    blend = pow(blend, vec3(4.0));
+    blend /= max(blend.x + blend.y + blend.z, 1e-5);
+
+    vec2 uvX = pos.zy * scale;
+    vec2 uvY = pos.xz * scale;
+    vec2 uvZ = pos.xy * scale;
+
+    outAlb = texture(albTex, uvX).rgb * blend.x
+           + texture(albTex, uvY).rgb * blend.y
+           + texture(albTex, uvZ).rgb * blend.z;
+
+    vec4 nrX = texture(normTex, uvX);
+    vec4 nrY = texture(normTex, uvY);
+    vec4 nrZ = texture(normTex, uvZ);
+    outRough = nrX.a * blend.x + nrY.a * blend.y + nrZ.a * blend.z;
+
+    vec3 nX = nrX.xyz * 2.0 - 1.0;
+    vec3 nY = nrY.xyz * 2.0 - 1.0;
+    vec3 nZ = nrZ.xyz * 2.0 - 1.0;
+
+    // Whiteout normal blending w przestrzeni świata
+    vec3 wX = vec3(0.0, nX.y, nX.x);
+    vec3 wY = vec3(nY.x, 0.0, nY.y);
+    vec3 wZ = vec3(nZ.x, nZ.y, 0.0);
+    outNorm = normalize(geomN + (wX * blend.x + wY * blend.y + wZ * blend.z) * 0.75);
+}
+
+// Cook-Torrance GGX PBR
+float distributionGGX(vec3 N, vec3 H, float roughness) {
+    float a = roughness * roughness;
+    float a2 = a * a;
+    float NdotH = max(dot(N, H), 0.0);
+    float denom = (NdotH * NdotH * (a2 - 1.0) + 1.0);
+    return a2 / max(PI * denom * denom, 1e-5);
+}
+
+float geometrySchlickGGX(float NdotV, float roughness) {
+    float r = roughness + 1.0;
+    float k = (r * r) / 8.0;
+    return NdotV / max(NdotV * (1.0 - k) + k, 1e-5);
+}
+
+float geometrySmith(vec3 N, vec3 V, vec3 L, float roughness) {
+    return geometrySchlickGGX(max(dot(N, V), 0.0), roughness)
+         * geometrySchlickGGX(max(dot(N, L), 0.0), roughness);
+}
+
+vec3 fresnelSchlick(float cosTheta, vec3 F0) {
+    return F0 + (1.0 - F0) * pow(clamp(1.0 - cosTheta, 0.0, 1.0), 5.0);
 }
 
 void main() {
@@ -80,66 +123,111 @@ void main() {
     vec3 L = normalize(ubo.sunDir.xyz);
     vec3 V = normalize(ubo.cameraPos.xyz - inWorldPos);
 
-    // Konwersja koloru bazowego do przestrzeni liniowej
     vec3 albedo = pow(max(inColor, vec3(0.0)), vec3(2.2));
     vec3 N = geomN;
-    float specPower = 12.0;
-    float specStrength = 0.04;
+    float roughness = 0.85;
+    float metallic = 0.0;
+    float subsurface = 0.0;
 
     if (inSurfaceType < 2.5) {
-        // Proceduralna normal mapa dla ziemi, trawy i skał!
-        float scale = (inSurfaceType < 0.5) ? 3.2 : (inSurfaceType < 1.5 ? 2.2 : 1.6);
-        float eps = 0.12;
-        float h0 = fbm2(inWorldPos.xz * scale);
-        float hx = fbm2((inWorldPos.xz + vec2(eps, 0.0)) * scale);
-        float hz = fbm2((inWorldPos.xz + vec2(0.0, eps)) * scale);
+        // Teren i głazy: płynne mieszanie Ścieżka (0) -> Trawa (1) -> Skała (2)
+        float grassW = clamp(inSurfaceType, 0.0, 1.0);
+        float rockW  = clamp(inSurfaceType - 1.0, 0.0, 1.0);
+        float dirtW  = 1.0 - grassW;
+        grassW *= (1.0 - rockW);
 
-        float bumpAmp = (inSurfaceType < 0.5) ? 0.35 : (inSurfaceType < 1.5 ? 0.45 : 0.65);
-        vec3 bump = vec3((h0 - hx) * bumpAmp, 0.0, (h0 - hz) * bumpAmp);
-        N = normalize(geomN + bump);
+        vec2 uvDirt = inWorldPos.xz * 0.28;
+        vec2 uvGrass = inWorldPos.xz * 0.34;
 
-        float detail = fbm2(inWorldPos.xz * scale * 2.4);
-        albedo *= (0.76 + 0.48 * detail);
+        vec3 dAlb = pow(texture(dirtAlbedoTex, uvDirt).rgb, vec3(2.2));
+        vec4 dNR  = texture(dirtNormalTex, uvDirt);
+        vec3 dN   = normalize(geomN + vec3((dNR.x * 2.0 - 1.0), 0.0, (dNR.y * 2.0 - 1.0)) * 0.70);
 
-        if (inSurfaceType < 0.5) {
-            // Wilgotna ziemia na ścieżce ma delikatny połysk
-            specPower = 24.0;
-            specStrength = 0.08;
-        } else if (inSurfaceType > 1.5) {
-            // Skała / głaz
-            specPower = 32.0;
-            specStrength = 0.12;
+        vec3 gAlb = pow(texture(grassAlbedoTex, uvGrass).rgb, vec3(2.2));
+        vec4 gNR  = texture(grassNormalTex, uvGrass);
+        vec3 gN   = normalize(geomN + vec3((gNR.x * 2.0 - 1.0), 0.0, (gNR.y * 2.0 - 1.0)) * 0.65);
+
+        vec3 rAlb = vec3(0.0);
+        vec3 rN = geomN;
+        float rRough = 0.75;
+        if (rockW > 0.01) {
+            sampleTriplanar(rockAlbedoTex, rockNormalTex, inWorldPos, geomN, 0.22, rAlb, rN, rRough);
+            rAlb = pow(rAlb, vec3(2.2));
         }
-    } else if (inSurfaceType > 4.5) {
-        // Metal / lakier roweru i kask
-        specPower = 72.0;
-        specStrength = 0.45;
+
+        vec3 texAlb = dAlb * dirtW + gAlb * grassW + rAlb * rockW;
+        albedo *= texAlb * 1.15;
+        N = normalize(dN * dirtW + gN * grassW + rN * rockW);
+        roughness = dNR.a * dirtW + gNR.a * grassW + rRough * rockW;
+
+        // Śnieg alpejski na wysokich szczytach powyżej 355 m (oprócz stromych ścian)
+        float snowMask = smoothstep(355.0, 415.0, inWorldPos.y) * smoothstep(0.42, 0.75, geomN.y);
+        if (snowMask > 0.01) {
+            albedo = mix(albedo, vec3(0.88, 0.92, 0.97), snowMask);
+            roughness = mix(roughness, 0.36, snowMask);
+            N = normalize(mix(N, geomN, snowMask * 0.6));
+        }
+    } else if (inSurfaceType > 5.5 && inSurfaceType < 6.5) {
+        // Kora drzew (trójplanarny mapping)
+        vec3 bAlb, bN;
+        float bRough;
+        sampleTriplanar(barkAlbedoTex, barkNormalTex, inWorldPos, geomN, 0.55, bAlb, bN, bRough);
+        albedo *= pow(bAlb, vec3(2.2)) * 1.2;
+        N = bN;
+        roughness = bRough;
+    } else if (inSurfaceType > 6.5) {
+        // Igliwie, krzaki, trawa na wietrze (półprzezroczystość pod słońce!)
+        subsurface = 0.55;
+        roughness = 0.72;
+    } else if (inSurfaceType > 4.5 && inSurfaceType < 5.5) {
+        // Metaliczny lakier roweru, złote lagi i tarcze hamulcowe
+        metallic = 0.65;
+        roughness = 0.24;
     }
 
-    float ndotl = max(dot(N, L), 0.0);
+    float NdotL = max(dot(N, L), 0.0);
+    float NdotV = max(dot(N, V), 0.001);
+    vec3 H = normalize(L + V);
+
     float shadowFactor = computeShadow(inShadowCoord, geomN, L);
 
-    // Oświetlenie niebem (hemisphere ambient) + światło słońca + odbicia lustrzane
+    // Cook-Torrance Specular + Diffuse
+    vec3 F0 = mix(vec3(0.04), albedo, metallic);
+    float NDF = distributionGGX(N, H, roughness);
+    float G = geometrySmith(N, V, L, roughness);
+    vec3 F = fresnelSchlick(max(dot(H, V), 0.0), F0);
+
+    vec3 kS = F;
+    vec3 kD = (vec3(1.0) - kS) * (1.0 - metallic);
+    vec3 specular = (NDF * G * F) / max(4.0 * NdotV * NdotL, 0.001);
+
+    vec3 sunRadiance = vec3(3.1, 2.80, 2.35);
+    vec3 directLight = (kD * albedo / PI + specular) * sunRadiance * NdotL * shadowFactor;
+
+    // Półprzezroczystość liści i igieł przy patrzeniu pod słońce
+    if (subsurface > 0.01) {
+        float backLight = pow(max(dot(V, -L), 0.0), 3.5);
+        directLight += albedo * sunRadiance * backLight * subsurface * (0.35 + 0.65 * shadowFactor);
+    }
+
+    // Środowiskowe światło nieba + odbicie nieba (Fresnel sky IBL) + ciepłe odbicie od ziemi
     float hemi = 0.5 * N.y + 0.5;
-    vec3 ambient = mix(vec3(0.05, 0.07, 0.11), vec3(0.22, 0.30, 0.42), hemi);
-    vec3 sunCol = vec3(2.6, 2.35, 1.95);
+    vec3 skyEnv = mix(vec3(0.09, 0.08, 0.07), vec3(0.24, 0.34, 0.52), hemi);
+    vec3 skyReflect = mix(vec3(0.26, 0.36, 0.52), vec3(0.10, 0.24, 0.55), clamp(reflect(-V, N).y, 0.0, 1.0));
+    vec3 envFresnel = fresnelSchlick(NdotV, F0) * (1.0 - roughness * 0.75);
+    vec3 ambient = kD * albedo * skyEnv + envFresnel * skyReflect * 0.65;
 
-    vec3 H = normalize(L + V);
-    float spec = pow(max(dot(N, H), 0.0), specPower) * specStrength;
+    vec3 hdrColor = ambient + directLight;
 
-    vec3 lit = albedo * (ambient + sunCol * ndotl * shadowFactor) + sunCol * spec * shadowFactor;
-
-    // Mgła odległościowa spójna z kolorem nieba w sky.frag
+    // Rozproszenie atmosferyczne w powietrzu (Aerial Perspective)
     float dist = length(ubo.cameraPos.xyz - inWorldPos);
-    float fogFactor = 1.0 - exp(-pow(max(dist - 55.0, 0.0) * 0.0009, 1.4));
+    float fogFactor = 1.0 - exp(-pow(max(dist - 80.0, 0.0) * 0.00072, 1.35));
 
     vec3 viewDir = -V;
     float vh = clamp(viewDir.y, 0.0, 1.0);
-    vec3 skyFog = mix(vec3(0.46, 0.64, 0.84), vec3(0.08, 0.24, 0.58), pow(vh, 0.55));
+    vec3 skyFog = mix(vec3(0.55, 0.72, 0.92), vec3(0.11, 0.28, 0.65), pow(vh, 0.52));
     float sunCos = max(dot(viewDir, L), 0.0);
-    skyFog += vec3(1.0, 0.85, 0.60) * pow(sunCos, 8.0) * 0.30;
+    skyFog += vec3(1.1, 0.88, 0.58) * pow(sunCos, 8.0) * 0.38;
 
-    vec3 finalLinear = mix(lit, skyFog, clamp(fogFactor, 0.0, 1.0));
-    vec3 mapped = acesFilmic(finalLinear);
-    outFragColor = vec4(pow(mapped, vec3(1.0 / 2.2)), 1.0);
+    outHDRColor = vec4(mix(hdrColor, skyFog, clamp(fogFactor, 0.0, 1.0)), 1.0);
 }
