@@ -1,7 +1,3 @@
-/*
-* Knight Lore: Vulkan 1.3 Edition Application Class
-*/
-
 #pragma once
 
 #include "vulkanexamplebase.h"
@@ -14,23 +10,26 @@ public:
     GameWorld gameWorld;
     RenderPipeline renderPipeline;
     GameHUD gameHUD;
-    bool showDebugPanel = true;
+    RenderSettings renderSettings;
 
-    // Input states
-    bool keyUp = false;
-    bool keyDown = false;
-    bool keyLeft = false;
-    bool keyRight = false;
-    bool keyJump = false;
-    bool keyAction = false;
+    // Vulkan 1.2 / 1.3 feature structs must outlive getEnabledFeatures()!
+    VkPhysicalDeviceVulkan12Features enabledFeatures12{};
+    VkPhysicalDeviceVulkan13Features enabledFeatures13{};
+    bool supportsDrawIndirectCount = false;
+
+    // Single-frame action triggers
+    bool jumpTriggered = false;
+    bool actionTriggered = false;
+    bool restartRequested = false;
+    bool toggleFormRequested = false;
 
     KnightLoreApp();
-    ~KnightLoreApp();
+    ~KnightLoreApp() override;
 
     void getEnabledFeatures() override;
     void prepare() override;
     void render() override;
+    void windowResized() override;
     void keyPressed(uint32_t key) override;
-    void keyReleased(uint32_t key) override;
     void OnUpdateUIOverlay(vks::UIOverlay* overlay) override;
 };

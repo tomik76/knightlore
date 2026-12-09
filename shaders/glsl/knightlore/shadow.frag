@@ -1,2 +1,4 @@
 #version 460
-void main() {}
+void main() {
+    // Depth-only pass
+}

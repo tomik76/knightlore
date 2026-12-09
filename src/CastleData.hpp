@@ -1,7 +1,3 @@
-/*
-* Castle data and room definitions for Knight Lore: Vulkan 1.3 Edition
-*/
-
 #pragma once
 
 #include "GameTypes.hpp"
@@ -9,5 +5,7 @@
 
 class CastleData {
 public:
-    static std::vector<Room> getRooms();
+    static constexpr float ROOM_HALF_SIZE = 5.0f;
+    static constexpr float DOOR_HALF_WIDTH = 1.15f;
+    static std::vector<Room> createCastleRooms();
 };

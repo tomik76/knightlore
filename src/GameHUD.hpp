@@ -1,7 +1,3 @@
-/*
-* Game HUD overlay for Knight Lore: Vulkan 1.3 Edition
-*/
-
 #pragma once
 
 #include "GameWorld.hpp"
@@ -9,5 +5,11 @@
 
 class GameHUD {
 public:
-    void render(vks::UIOverlay* uiOverlay, const GameWorld& world, bool showDebugPanel);
+    void updateOverlay(vks::UIOverlay* overlay,
+                       const GameWorld& world,
+                       RenderSettings& settings,
+                       uint32_t screenW,
+                       uint32_t screenH,
+                       bool& requestRestart,
+                       bool& requestToggleForm);
 };

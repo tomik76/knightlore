@@ -1,3 +1,196 @@
 #version 460
 layout(local_size_x = 16, local_size_y = 16) in;
-void main() {}
+
+struct GPUPointLight {
+    vec4 posRadius;
+    vec4 colorIntensity;
+};
+
+layout(set = 0, binding = 0) uniform SceneUBO {
+    mat4 view;
+    mat4 proj;
+    mat4 viewProj;
+    mat4 invViewProj;
+    mat4 lightViewProj;
+    vec4 frustumPlanes[6];
+    vec4 cameraPosTime;
+    vec4 sunDirIntensity;
+    vec4 sunColorNight;
+    vec4 ambientSkyColor;
+    vec4 ambientGroundColor;
+    vec4 screenParams;
+    uvec4 renderFlags;
+    vec4 burstInfo;
+    GPUPointLight lights[16];
+} ubo;
+
+layout(set = 0, binding = 1) uniform sampler2D uAlbedoAO;
+layout(set = 0, binding = 2) uniform sampler2D uNormalRough;
+layout(set = 0, binding = 3) uniform sampler2D uMetalEmissive;
+layout(set = 0, binding = 4) uniform sampler2D uDepth;
+layout(set = 0, binding = 5) uniform sampler2D uGTAO;
+layout(set = 0, binding = 6) uniform sampler2D uShadowMap;
+layout(set = 0, binding = 7, rgba16f) writeonly uniform image2D uOutHDR;
+
+const float PI = 3.14159265359;
+
+const vec2 POISSON_DISK[8] = vec2[](
+    vec2(-0.613, 0.617), vec2(0.170, -0.040), vec2(-0.299, 0.451), vec2(0.645, 0.447),
+    vec2(-0.651, -0.505), vec2(0.421, -0.680), vec2(-0.110, -0.840), vec2(0.891, 0.073)
+);
+
+vec3 reconstructWorldPos(vec2 uv, float depth) {
+    vec4 clip = vec4(uv * 2.0 - 1.0, depth, 1.0);
+    vec4 w = ubo.invViewProj * clip;
+    return w.xyz / w.w;
+}
+
+float sampleShadowPCF(vec3 worldPos, vec3 N, vec3 L) {
+    if (ubo.renderFlags.x == 0u) return 1.0;
+    vec4 ls = ubo.lightViewProj * vec4(worldPos, 1.0);
+    vec3 projCoords = ls.xyz / ls.w;
+    vec2 uv = projCoords.xy * 0.5 + 0.5;
+    if (uv.x < 0.0 || uv.x > 1.0 || uv.y < 0.0 || uv.y > 1.0 || projCoords.z > 1.0) return 1.0;
+
+    float bias = max(0.0025 * (1.0 - dot(N, L)), 0.0007);
+    float texel = 1.5 / float(textureSize(uShadowMap, 0).x);
+    float lit = 0.0;
+    for (int i = 0; i < 8; ++i) {
+        float d = texture(uShadowMap, uv + POISSON_DISK[i] * texel).r;
+        lit += (projCoords.z - bias <= d) ? 1.0 : 0.0;
+    }
+    return lit / 8.0;
+}
+
+float distributionGGX(vec3 N, vec3 H, float roughness) {
+    float a = roughness * roughness;
+    float a2 = a * a;
+    float NdotH = max(dot(N, H), 0.0);
+    float denom = NdotH * NdotH * (a2 - 1.0) + 1.0;
+    return a2 / max(PI * denom * denom, 1e-5);
+}
+
+float geometrySchlickGGX(float NdotV, float roughness) {
+    float r = roughness + 1.0;
+    float k = (r * r) / 8.0;
+    return NdotV / max(NdotV * (1.0 - k) + k, 1e-5);
+}
+
+float geometrySmith(vec3 N, vec3 V, vec3 L, float roughness) {
+    return geometrySchlickGGX(max(dot(N, V), 0.0), roughness) *
+           geometrySchlickGGX(max(dot(N, L), 0.0), roughness);
+}
+
+vec3 evalPBRLight(vec3 N, vec3 V, vec3 L, vec3 radiance, vec3 albedo, float roughness, float metallic) {
+    float NdotL = max(dot(N, L), 0.0);
+    if (NdotL <= 0.0) return vec3(0.0);
+
+    vec3 H = normalize(V + L);
+    vec3 F0 = mix(vec3(0.04), albedo, metallic);
+    vec3 F = F0 + (1.0 - F0) * pow(clamp(1.0 - max(dot(H, V), 0.0), 0.0, 1.0), 5.0);
+    float NDF = distributionGGX(N, H, roughness);
+    float G = geometrySmith(N, V, L, roughness);
+    vec3 spec = (NDF * G * F) / max(4.0 * max(dot(N, V), 0.0) * NdotL, 0.001);
+    vec3 kD = (vec3(1.0) - F) * (1.0 - metallic);
+    return (kD * albedo / PI + spec) * radiance * NdotL;
+}
+
+void main() {
+    ivec2 gid = ivec2(gl_GlobalInvocationID.xy);
+    ivec2 size = textureSize(uDepth, 0);
+    if (gid.x >= size.x || gid.y >= size.y) return;
+
+    vec2 uv = (vec2(gid) + 0.5) / vec2(size);
+    float depth = texelFetch(uDepth, gid, 0).r;
+
+    vec3 camPos = ubo.cameraPosTime.xyz;
+    float night = ubo.sunColorNight.w;
+    vec3 skyBg = mix(vec3(0.05, 0.06, 0.10), vec3(0.015, 0.02, 0.05), night);
+
+    if (depth >= 0.9999) {
+        vec3 grad = mix(skyBg, skyBg * 2.2, 1.0 - uv.y);
+        imageStore(uOutHDR, gid, vec4(grad, 1.0));
+        return;
+    }
+
+    vec4 albAO = texelFetch(uAlbedoAO, gid, 0);
+    vec4 nrmRgh = texelFetch(uNormalRough, gid, 0);
+    vec4 metEm = texelFetch(uMetalEmissive, gid, 0);
+    float gtao = texelFetch(uGTAO, gid, 0).r;
+
+    vec3 albedo = pow(albAO.rgb, vec3(2.2)); // sRGB -> Linear
+    float ao = albAO.a * gtao;
+    vec3 N = normalize(nrmRgh.xyz);
+    float roughness = clamp(nrmRgh.w, 0.05, 1.0);
+    float metallic = metEm.x;
+    float emissive = metEm.y * 4.0;
+    bool isFloor = (metEm.z > 0.001);
+
+    vec3 worldPos = reconstructWorldPos(uv, depth);
+    vec3 V = normalize(camPos - worldPos);
+
+    // 1. Key Sun / Moon Directional Light
+    vec3 sunL = normalize(ubo.sunDirIntensity.xyz);
+    float shadow = sampleShadowPCF(worldPos, N, sunL);
+    vec3 Lo = evalPBRLight(N, V, sunL, ubo.sunColorNight.rgb * ubo.sunDirIntensity.w * shadow,
+                           albedo, roughness, metallic);
+
+    // 2. Dynamic Flickering Point Lights (Torches, Cauldron, Stained Glass, Lantern)
+    uint lightCount = min(uint(ubo.screenParams.z), 16u);
+    vec3 wetFloorGlow = vec3(0.0);
+    for (uint i = 0u; i < lightCount; ++i) {
+        vec3 lp = ubo.lights[i].posRadius.xyz;
+        float rad = max(ubo.lights[i].posRadius.w, 0.1);
+        vec3 lcol = ubo.lights[i].colorIntensity.rgb * ubo.lights[i].colorIntensity.a;
+        vec3 diff = lp - worldPos;
+        float dist = length(diff);
+        if (dist < rad) {
+            float att = clamp(1.0 - dist / rad, 0.0, 1.0);
+            att *= att;
+            Lo += evalPBRLight(N, V, diff / max(dist, 0.001), lcol * att, albedo, roughness, metallic);
+
+            if (isFloor && roughness < 0.28) {
+                vec3 R = reflect(-V, N);
+                float lobe = pow(max(dot(R, normalize(lp - worldPos)), 0.0), 16.0);
+                wetFloorGlow += lcol * att * lobe * (0.28 - roughness) * 2.5;
+            }
+        }
+    }
+
+    // 3. Hemisphere Ambient + GTAO + Emissive
+    float hemi = 0.5 + 0.5 * N.y;
+    vec3 ambient = mix(ubo.ambientGroundColor.rgb, ubo.ambientSkyColor.rgb, hemi) * albedo * ao;
+    vec3 color = ambient + Lo + wetFloorGlow + albedo * emissive;
+
+    // 4. Ray-Marched Screen-Space Volumetric God Rays & Atmospheric Fog
+    if (ubo.renderFlags.z != 0u) {
+        float fogDensity = ubo.ambientSkyColor.w;
+        float distToCam = min(length(worldPos - camPos), 32.0);
+        float jitter = fract(52.9829189 * fract(dot(vec2(gid), vec2(0.06711, 0.00583))));
+        vec3 rayDir = (worldPos - camPos) / max(length(worldPos - camPos), 0.001);
+
+        vec3 volAccum = vec3(0.0);
+        const int STEPS = 10;
+        for (int s = 0; s < STEPS; ++s) {
+            float t = (float(s) + jitter) / float(STEPS) * distToCam;
+            vec3 sp = camPos + rayDir * t;
+            if (sp.y > -0.5 && sp.y < 6.5 && abs(sp.x) < 6.5 && abs(sp.z) < 6.5) {
+                float vis = sampleShadowPCF(sp, vec3(0.0, 1.0, 0.0), sunL);
+                volAccum += ubo.sunColorNight.rgb * vis * 0.042;
+                for (uint i = 0u; i < min(lightCount, 6u); ++i) {
+                    float d = length(ubo.lights[i].posRadius.xyz - sp);
+                    float r = ubo.lights[i].posRadius.w;
+                    if (d < r) {
+                        float a = 1.0 - d / r;
+                        volAccum += ubo.lights[i].colorIntensity.rgb * (a * a) * 0.018;
+                    }
+                }
+            }
+        }
+        volAccum *= fogDensity / float(STEPS) * 2.4;
+        float fogFactor = 1.0 - exp(-max(distToCam - 14.0, 0.0) * 0.045 * fogDensity);
+        color = mix(color, skyBg, clamp(fogFactor, 0.0, 0.65)) + volAccum;
+    }
+
+    imageStore(uOutHDR, gid, vec4(color, 1.0));
+}

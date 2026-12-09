@@ -1,19 +1,15 @@
-/*
-* Vulkan 1.3 Synchronization2 and Dynamic Rendering helper utilities
-* Knight Lore: Vulkan 1.3 Edition
-*/
-
 #pragma once
 
 #include <vulkan/vulkan.h>
-#include <vector>
 
 namespace vksync2 {
 
 inline VkImageMemoryBarrier2 imageBarrier(
     VkImage image,
-    VkAccessFlags2 srcAccessMask,
-    VkAccessFlags2 dstAccessMask,
+    VkPipelineStageFlags2 srcStage,
+    VkAccessFlags2 srcAccess,
+    VkPipelineStageFlags2 dstStage,
+    VkAccessFlags2 dstAccess,
     VkImageLayout oldLayout,
     VkImageLayout newLayout,
     VkImageAspectFlags aspectMask,
@@ -22,34 +18,32 @@ inline VkImageMemoryBarrier2 imageBarrier(
     uint32_t baseArrayLayer = 0,
     uint32_t layerCount = 1)
 {
-    VkImageMemoryBarrier2 barrier{
-        .sType = VK_STRUCTURE_TYPE_IMAGE_MEMORY_BARRIER_2,
-        .pNext = nullptr,
-        .srcStageMask = VK_PIPELINE_STAGE_2_ALL_COMMANDS_BIT,
-        .srcAccessMask = srcAccessMask,
-        .dstStageMask = VK_PIPELINE_STAGE_2_ALL_COMMANDS_BIT,
-        .dstAccessMask = dstAccessMask,
-        .oldLayout = oldLayout,
-        .newLayout = newLayout,
-        .srcQueueFamilyIndex = VK_QUEUE_FAMILY_IGNORED,
-        .dstQueueFamilyIndex = VK_QUEUE_FAMILY_IGNORED,
-        .image = image,
-        .subresourceRange = {
-            .aspectMask = aspectMask,
-            .baseMipLevel = baseMipLevel,
-            .levelCount = levelCount,
-            .baseArrayLayer = baseArrayLayer,
-            .layerCount = layerCount
-        }
-    };
+    VkImageMemoryBarrier2 barrier{};
+    barrier.sType = VK_STRUCTURE_TYPE_IMAGE_MEMORY_BARRIER_2;
+    barrier.srcStageMask = srcStage;
+    barrier.srcAccessMask = srcAccess;
+    barrier.dstStageMask = dstStage;
+    barrier.dstAccessMask = dstAccess;
+    barrier.oldLayout = oldLayout;
+    barrier.newLayout = newLayout;
+    barrier.srcQueueFamilyIndex = VK_QUEUE_FAMILY_IGNORED;
+    barrier.dstQueueFamilyIndex = VK_QUEUE_FAMILY_IGNORED;
+    barrier.image = image;
+    barrier.subresourceRange.aspectMask = aspectMask;
+    barrier.subresourceRange.baseMipLevel = baseMipLevel;
+    barrier.subresourceRange.levelCount = levelCount;
+    barrier.subresourceRange.baseArrayLayer = baseArrayLayer;
+    barrier.subresourceRange.layerCount = layerCount;
     return barrier;
 }
 
 inline void insertImageBarrier(
     VkCommandBuffer cmdbuf,
     VkImage image,
-    VkAccessFlags2 srcAccessMask,
-    VkAccessFlags2 dstAccessMask,
+    VkPipelineStageFlags2 srcStage,
+    VkAccessFlags2 srcAccess,
+    VkPipelineStageFlags2 dstStage,
+    VkAccessFlags2 dstAccess,
     VkImageLayout oldLayout,
     VkImageLayout newLayout,
     VkImageAspectFlags aspectMask,
@@ -59,70 +53,78 @@ inline void insertImageBarrier(
     uint32_t layerCount = 1)
 {
     VkImageMemoryBarrier2 barrier = imageBarrier(
-        image, srcAccessMask, dstAccessMask, oldLayout, newLayout, aspectMask,
+        image, srcStage, srcAccess, dstStage, dstAccess,
+        oldLayout, newLayout, aspectMask,
         baseMipLevel, levelCount, baseArrayLayer, layerCount);
 
-    VkDependencyInfo dependencyInfo{
-        .sType = VK_STRUCTURE_TYPE_DEPENDENCY_INFO,
-        .pNext = nullptr,
-        .dependencyFlags = 0,
-        .memoryBarrierCount = 0,
-        .pMemoryBarriers = nullptr,
-        .bufferMemoryBarrierCount = 0,
-        .pBufferMemoryBarriers = nullptr,
-        .imageMemoryBarrierCount = 1,
-        .pImageMemoryBarriers = &barrier
-    };
-
-    vkCmdPipelineBarrier2(cmdbuf, &dependencyInfo);
+    VkDependencyInfo dep{};
+    dep.sType = VK_STRUCTURE_TYPE_DEPENDENCY_INFO;
+    dep.imageMemoryBarrierCount = 1;
+    dep.pImageMemoryBarriers = &barrier;
+    vkCmdPipelineBarrier2(cmdbuf, &dep);
 }
 
 inline VkBufferMemoryBarrier2 bufferBarrier(
     VkBuffer buffer,
-    VkAccessFlags2 srcAccessMask,
-    VkAccessFlags2 dstAccessMask,
+    VkPipelineStageFlags2 srcStage,
+    VkAccessFlags2 srcAccess,
+    VkPipelineStageFlags2 dstStage,
+    VkAccessFlags2 dstAccess,
     VkDeviceSize offset = 0,
     VkDeviceSize size = VK_WHOLE_SIZE)
 {
-    VkBufferMemoryBarrier2 barrier{
-        .sType = VK_STRUCTURE_TYPE_BUFFER_MEMORY_BARRIER_2,
-        .pNext = nullptr,
-        .srcStageMask = VK_PIPELINE_STAGE_2_ALL_COMMANDS_BIT,
-        .srcAccessMask = srcAccessMask,
-        .dstStageMask = VK_PIPELINE_STAGE_2_ALL_COMMANDS_BIT,
-        .dstAccessMask = dstAccessMask,
-        .srcQueueFamilyIndex = VK_QUEUE_FAMILY_IGNORED,
-        .dstQueueFamilyIndex = VK_QUEUE_FAMILY_IGNORED,
-        .buffer = buffer,
-        .offset = offset,
-        .size = size
-    };
+    VkBufferMemoryBarrier2 barrier{};
+    barrier.sType = VK_STRUCTURE_TYPE_BUFFER_MEMORY_BARRIER_2;
+    barrier.srcStageMask = srcStage;
+    barrier.srcAccessMask = srcAccess;
+    barrier.dstStageMask = dstStage;
+    barrier.dstAccessMask = dstAccess;
+    barrier.srcQueueFamilyIndex = VK_QUEUE_FAMILY_IGNORED;
+    barrier.dstQueueFamilyIndex = VK_QUEUE_FAMILY_IGNORED;
+    barrier.buffer = buffer;
+    barrier.offset = offset;
+    barrier.size = size;
     return barrier;
 }
 
 inline void insertBufferBarrier(
     VkCommandBuffer cmdbuf,
     VkBuffer buffer,
-    VkAccessFlags2 srcAccessMask,
-    VkAccessFlags2 dstAccessMask,
+    VkPipelineStageFlags2 srcStage,
+    VkAccessFlags2 srcAccess,
+    VkPipelineStageFlags2 dstStage,
+    VkAccessFlags2 dstAccess,
     VkDeviceSize offset = 0,
     VkDeviceSize size = VK_WHOLE_SIZE)
 {
-    VkBufferMemoryBarrier2 barrier = bufferBarrier(buffer, srcAccessMask, dstAccessMask, offset, size);
+    VkBufferMemoryBarrier2 barrier = bufferBarrier(buffer, srcStage, srcAccess, dstStage, dstAccess, offset, size);
 
-    VkDependencyInfo dependencyInfo{
-        .sType = VK_STRUCTURE_TYPE_DEPENDENCY_INFO,
-        .pNext = nullptr,
-        .dependencyFlags = 0,
-        .memoryBarrierCount = 0,
-        .pMemoryBarriers = nullptr,
-        .bufferMemoryBarrierCount = 1,
-        .pBufferMemoryBarriers = &barrier,
-        .imageMemoryBarrierCount = 0,
-        .pImageMemoryBarriers = nullptr
-    };
+    VkDependencyInfo dep{};
+    dep.sType = VK_STRUCTURE_TYPE_DEPENDENCY_INFO;
+    dep.bufferMemoryBarrierCount = 1;
+    dep.pBufferMemoryBarriers = &barrier;
+    vkCmdPipelineBarrier2(cmdbuf, &dep);
+}
 
-    vkCmdPipelineBarrier2(cmdbuf, &dependencyInfo);
+inline void insertMemoryBarrier(
+    VkCommandBuffer cmdbuf,
+    VkPipelineStageFlags2 srcStage,
+    VkAccessFlags2 srcAccess,
+    VkPipelineStageFlags2 dstStage,
+    VkAccessFlags2 dstAccess)
+{
+    VkMemoryBarrier2 barrier{};
+    barrier.sType = VK_STRUCTURE_TYPE_MEMORY_BARRIER_2;
+    barrier.srcStageMask = srcStage;
+    barrier.srcAccessMask = srcAccess;
+    barrier.dstStageMask = dstStage;
+    barrier.dstAccessMask = dstAccess;
+
+    VkDependencyInfo dep{};
+    dep.sType = VK_STRUCTURE_TYPE_MEMORY_BARRIER_2 ? VK_STRUCTURE_TYPE_DEPENDENCY_INFO : VK_STRUCTURE_TYPE_DEPENDENCY_INFO;
+    dep.memoryBarrierCount = 1;
+    dep.pMemoryBarriers = &barrier;
+    vkCmdPipelineBarrier2(cmdbuf, &dep);
 }
 
 } // namespace vksync2

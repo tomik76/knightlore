@@ -36,6 +36,7 @@ target_compile_definitions(base PUBLIC VK_USE_PLATFORM_XCB_KHR)
 target_link_libraries(base PUBLIC xcb Vulkan::Vulkan Threads::Threads ${XCB_LIBRARIES})
 
 file(GLOB APP_SRC src/*.cpp main.cpp)
+list(FILTER APP_SRC EXCLUDE REGEX "triangle\\.cpp$")
 add_executable(app ${APP_SRC})
 target_link_libraries(app base Vulkan::Vulkan Threads::Threads ${XCB_LIBRARIES})
 
@@ -49,7 +50,7 @@ foreach(SHADER ${SHADER_SOURCES})
   add_custom_command(
     OUTPUT ${OUT}
     COMMAND ${CMAKE_COMMAND} -E make_directory ${OUT_DIR}
-    COMMAND ${GLSLC} ${SHADER} -o ${OUT}
+    COMMAND ${GLSLC} --target-env=vulkan1.3 ${SHADER} -o ${OUT}
     DEPENDS ${SHADER})
   list(APPEND SPV_SHADERS ${OUT})
 endforeach()

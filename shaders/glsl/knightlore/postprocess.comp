@@ -1,3 +1,69 @@
 #version 460
 layout(local_size_x = 16, local_size_y = 16) in;
-void main() {}
+
+struct GPUPointLight {
+    vec4 posRadius;
+    vec4 colorIntensity;
+};
+
+layout(set = 0, binding = 0) uniform SceneUBO {
+    mat4 view;
+    mat4 proj;
+    mat4 viewProj;
+    mat4 invViewProj;
+    mat4 lightViewProj;
+    vec4 frustumPlanes[6];
+    vec4 cameraPosTime;
+    vec4 sunDirIntensity;
+    vec4 sunColorNight;
+    vec4 ambientSkyColor;
+    vec4 ambientGroundColor;
+    vec4 screenParams;
+    uvec4 renderFlags;
+    vec4 burstInfo;
+    GPUPointLight lights[16];
+} ubo;
+
+layout(set = 0, binding = 1) uniform sampler2D uHDR;
+layout(set = 0, binding = 2) uniform sampler2D uBloom;
+layout(set = 0, binding = 3, rgba8) writeonly uniform image2D uOutLDR;
+
+vec3 acesFilm(vec3 x) {
+    float a = 2.51, b = 0.03, c = 2.43, d = 0.59, e = 0.14;
+    return clamp((x * (a * x + b)) / (x * (c * x + d) + e), 0.0, 1.0);
+}
+
+void main() {
+    ivec2 gid = ivec2(gl_GlobalInvocationID.xy);
+    ivec2 size = imageSize(uOutLDR);
+    if (gid.x >= size.x || gid.y >= size.y) return;
+
+    vec2 uv = (vec2(gid) + 0.5) / vec2(size);
+    vec3 hdr = texture(uHDR, uv).rgb + texture(uBloom, uv).rgb * ubo.ambientGroundColor.w;
+
+    // Subtle Day/Night filmic color grading + vignette
+    float night = ubo.sunColorNight.w;
+    hdr *= mix(vec3(1.04, 1.01, 0.96), vec3(0.84, 0.94, 1.18), night);
+
+    vec3 ldr = acesFilm(hdr * 1.15);
+    ldr = pow(ldr, vec3(1.0 / 2.2));
+
+    vec2 vigUV = uv * (1.0 - uv);
+    float vig = clamp(pow(vigUV.x * vigUV.y * 16.0, 0.18), 0.35, 1.0);
+    ldr *= vig;
+
+    // Optional ZX Spectrum CRT & 8-color Attribute Tribute (Press B)
+    if (ubo.renderFlags.w != 0u) {
+        vec2 specRes = vec2(256.0, 192.0);
+        vec2 puv = floor(uv * specRes) / specRes;
+        vec3 shdr = texture(uHDR, puv).rgb + texture(uBloom, puv).rgb * ubo.ambientGroundColor.w;
+        vec3 sldr = pow(acesFilm(shdr * 1.35), vec3(1.0 / 2.2));
+        float lum = dot(sldr, vec3(0.299, 0.587, 0.114));
+        vec3 quant = floor(sldr * 2.0 + 0.35) / 2.0;
+        quant = mix(vec3(0.02, 0.02, 0.04), quant, smoothstep(0.08, 0.22, lum));
+        float scan = 0.80 + 0.20 * sin(uv.y * specRes.y * 6.28318);
+        ldr = quant * scan;
+    }
+
+    imageStore(uOutLDR, gid, vec4(ldr, 1.0));
+}

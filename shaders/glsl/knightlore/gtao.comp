@@ -1,3 +1,83 @@
 #version 460
 layout(local_size_x = 16, local_size_y = 16) in;
-void main() {}
+
+struct GPUPointLight {
+    vec4 posRadius;
+    vec4 colorIntensity;
+};
+
+layout(set = 0, binding = 0) uniform SceneUBO {
+    mat4 view;
+    mat4 proj;
+    mat4 viewProj;
+    mat4 invViewProj;
+    mat4 lightViewProj;
+    vec4 frustumPlanes[6];
+    vec4 cameraPosTime;
+    vec4 sunDirIntensity;
+    vec4 sunColorNight;
+    vec4 ambientSkyColor;
+    vec4 ambientGroundColor;
+    vec4 screenParams;
+    uvec4 renderFlags;
+    vec4 burstInfo;
+    GPUPointLight lights[16];
+} ubo;
+
+layout(set = 0, binding = 1) uniform sampler2D uDepth;
+layout(set = 0, binding = 2) uniform sampler2D uNormalRough;
+layout(set = 0, binding = 3, rgba8) writeonly uniform image2D uOutGTAO;
+
+vec3 reconstructWorldPos(vec2 uv, float depth) {
+    vec4 clip = vec4(uv * 2.0 - 1.0, depth, 1.0);
+    vec4 world = ubo.invViewProj * clip;
+    return world.xyz / world.w;
+}
+
+void main() {
+    ivec2 gid = ivec2(gl_GlobalInvocationID.xy);
+    ivec2 size = textureSize(uDepth, 0);
+    if (gid.x >= size.x || gid.y >= size.y) return;
+
+    if (ubo.renderFlags.y == 0u) {
+        imageStore(uOutGTAO, gid, vec4(1.0));
+        return;
+    }
+
+    vec2 uv = (vec2(gid) + 0.5) / vec2(size);
+    float depth = texelFetch(uDepth, gid, 0).r;
+    if (depth >= 0.9999) {
+        imageStore(uOutGTAO, gid, vec4(1.0));
+        return;
+    }
+
+    vec3 posW = reconstructWorldPos(uv, depth);
+    vec3 normW = normalize(texelFetch(uNormalRough, gid, 0).xyz);
+
+    float jitter = fract(52.9829189 * fract(dot(vec2(gid), vec2(0.06711056, 0.00583715))));
+    float occ = 0.0;
+    const float radius = 0.75;
+    const int SAMPLES = 8;
+
+    for (int i = 0; i < SAMPLES; ++i) {
+        float ang = (float(i) + jitter) * (6.2831853 / float(SAMPLES));
+        float r = (float(i) + 1.0) / float(SAMPLES) * radius;
+        vec2 offsetUV = uv + vec2(cos(ang), sin(ang)) * (r * 0.035);
+        if (offsetUV.x < 0.0 || offsetUV.x > 1.0 || offsetUV.y < 0.0 || offsetUV.y > 1.0) continue;
+
+        float sDepth = texture(uDepth, offsetUV).r;
+        if (sDepth >= 0.9999) continue;
+
+        vec3 sPos = reconstructWorldPos(offsetUV, sDepth);
+        vec3 diff = sPos - posW;
+        float dist = length(diff);
+        if (dist > 0.01 && dist < 1.35) {
+            float ndotl = max(0.0, dot(normW, diff / dist) - 0.12);
+            float falloff = 1.0 - smoothstep(0.2, 1.35, dist);
+            occ += ndotl * falloff;
+        }
+    }
+
+    float ao = clamp(1.0 - (occ / float(SAMPLES)) * 2.1, 0.18, 1.0);
+    imageStore(uOutGTAO, gid, vec4(ao, ao, ao, 1.0));
+}

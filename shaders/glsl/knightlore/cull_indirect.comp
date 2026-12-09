@@ -1,5 +1,85 @@
 #version 460
 layout(local_size_x = 64) in;
+
+struct GPUPointLight {
+    vec4 posRadius;
+    vec4 colorIntensity;
+};
+
+layout(set = 0, binding = 0) uniform SceneUBO {
+    mat4 view;
+    mat4 proj;
+    mat4 viewProj;
+    mat4 invViewProj;
+    mat4 lightViewProj;
+    vec4 frustumPlanes[6];
+    vec4 cameraPosTime;
+    vec4 sunDirIntensity;
+    vec4 sunColorNight;
+    vec4 ambientSkyColor;
+    vec4 ambientGroundColor;
+    vec4 screenParams;
+    uvec4 renderFlags;
+    vec4 burstInfo;
+    GPUPointLight lights[16];
+} ubo;
+
+struct InstanceData {
+    mat4 model;
+    vec4 tintEmissive;
+    uvec4 meshMatInfo;
+    vec4 boundsSphere;
+};
+
+struct MeshRange {
+    uint firstIndex;
+    uint indexCount;
+    int  vertexOffset;
+    float boundingRadius;
+};
+
+struct DrawIndexedIndirectCommand {
+    uint indexCount;
+    uint instanceCount;
+    uint firstIndex;
+    int  vertexOffset;
+    uint firstInstance;
+};
+
+layout(std430, set = 0, binding = 1) readonly buffer InInstances { InstanceData inInstances[]; };
+layout(std430, set = 0, binding = 2) readonly buffer MeshRanges  { MeshRange meshRanges[]; };
+layout(std430, set = 0, binding = 3) writeonly buffer VisInstances { InstanceData visInstances[]; };
+layout(std430, set = 0, binding = 4) writeonly buffer IndirectCmds { DrawIndexedIndirectCommand cmds[]; };
+layout(std430, set = 0, binding = 5) buffer DrawCount { uint drawCount; uint pad1; uint pad2; uint pad3; };
+
+layout(push_constant) uniform PushConstants {
+    uvec4 params; // x = totalInstances
+} pc;
+
 void main() {
-    // GPU culling stub
+    uint idx = gl_GlobalInvocationID.x;
+    if (idx >= pc.params.x) return;
+
+    InstanceData inst = inInstances[idx];
+    vec3 center = inst.boundsSphere.xyz;
+    float radius = inst.boundsSphere.w * 2.5 + 4.0; // Generous margin so off-screen shadow casters remain active
+
+    bool visible = true;
+    for (int i = 0; i < 6; ++i) {
+        if (dot(ubo.frustumPlanes[i].xyz, center) + ubo.frustumPlanes[i].w < -radius) {
+            visible = false;
+            break;
+        }
+    }
+    if (!visible) return;
+
+    uint outSlot = atomicAdd(drawCount, 1u);
+    visInstances[outSlot] = inst;
+
+    MeshRange mr = meshRanges[inst.meshMatInfo.x];
+    cmds[outSlot].indexCount = mr.indexCount;
+    cmds[outSlot].instanceCount = 1u;
+    cmds[outSlot].firstIndex = mr.firstIndex;
+    cmds[outSlot].vertexOffset = mr.vertexOffset;
+    cmds[outSlot].firstInstance = outSlot;
 }
