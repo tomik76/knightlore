@@ -1,5 +1,5 @@
 /*
-* Main entry point for Knight Lore: Vulkan 1.3 Edition
+* mMain entry point for Knight Lore: Vulkan 1.3 Edition
 */
 
 #include "KnightLoreApp.hpp"
