@@ -9,12 +9,14 @@ layout (location = 0) out vec4 outAlbedoAO;
 layout (location = 1) out vec4 outNormalRoughness;
 layout (location = 2) out vec4 outMetallicEmissive;
 
-uniform mat4 model;
-uniform mat4 view;
-uniform mat4 projection;
+layout(push_constant) uniform PushConstants {
+    mat4 model;
+    mat4 view;
+    mat4 projection;
+} pushConstants;
 
 void main() {
-    gl_Position = projection * view * model * vec4(inPos, 1.0);
+    gl_Position = pushConstants.projection * pushConstants.view * pushConstants.model * vec4(inPos, 1.0);
     outAlbedoAO = vec4(0.8, 0.7, 0.6, inAO);
     outNormalRoughness = vec4(normalize(inNormal), 0.5);
     outMetallicEmissive = vec4(0.0, 0.0, 0.0, 0.0);
