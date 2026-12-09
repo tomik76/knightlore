@@ -8,3 +8,4 @@
 *.out
 *.o
 .DS_Store
+.gemini/
