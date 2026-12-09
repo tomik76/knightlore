@@ -1,0 +1,10 @@
+#version 460
+layout(local_size_x = 16, local_size_y = 16) in;
+layout(set = 0, binding = 0, rgba8) uniform image2DArray uOutputTextures;
+
+void main() {
+    ivec2 gid = ivec2(gl_GlobalInvocationID.xy);
+    vec2 uv = vec2(gid) / 512.0;
+    vec4 color = vec4(uv, 0.5 + 0.5 * sin(uv.x * 10.0), 1.0);
+    imageStore(uOutputTextures, ivec3(gid, 0), color);
+}

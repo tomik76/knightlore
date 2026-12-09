@@ -1,6 +1,6 @@
 set(CMAKE_MODULE_PATH ${CMAKE_MODULE_PATH} "${CMAKE_CURRENT_SOURCE_DIR}/cmake")
 cmake_minimum_required(VERSION 3.16)
-project(moj-projekt CXX)
+project(knightlore CXX)
 
 set(CMAKE_CXX_STANDARD 20)
 set(CMAKE_CXX_STANDARD_REQUIRED ON)
@@ -11,6 +11,7 @@ find_package(XCB REQUIRED)
 
 include_directories(
     base
+    src
     external
     external/glm
     external/imgui
@@ -34,7 +35,7 @@ add_library(base STATIC ${BASE_SRC} ${KTX_SOURCES})
 target_compile_definitions(base PUBLIC VK_USE_PLATFORM_XCB_KHR)
 target_link_libraries(base PUBLIC xcb Vulkan::Vulkan Threads::Threads ${XCB_LIBRARIES})
 
-file(GLOB APP_SRC src/*.cpp)
+file(GLOB APP_SRC src/*.cpp main.cpp)
 add_executable(app ${APP_SRC})
 target_link_libraries(app base Vulkan::Vulkan Threads::Threads ${XCB_LIBRARIES})
 

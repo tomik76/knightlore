@@ -1,6 +1,10 @@
-build/
+/build/
+/out/
+/.vs/
+/.vscode/
+/.idea/
 *.spv
-.vscode/
-.
-/app
-/app-linux/
+*.exe
+*.out
+*.o
+.DS_Store
