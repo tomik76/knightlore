@@ -151,26 +151,27 @@ RoomObject makeArtifact(glm::vec3 pos, ArtifactType art) {
 }
 
 void addRoomDecor(Room& r) {
-    // Wall torches on the two tall cutaway back walls (-X and -Z)
+    // Torch 1 on front-left cutaway wall (-X), clearly visible below HUD
     RoomObject t1;
-    t1.position = glm::vec3(-4.75f, 2.3f, -2.5f);
+    t1.position = glm::vec3(-4.88f, 2.25f, 2.65f);
     t1.scale = glm::vec3(0.35f, 0.7f, 0.35f);
     t1.rotationY = glm::half_pi<float>();
     t1.kind = ObjectKind::Torch;
     t1.mesh = MeshId::Torch;
     t1.material = MaterialId::ForgedIron;
     t1.solid = false;
-    t1.emissive = 2.4f;
-    t1.tint = glm::vec3(1.0f, 0.62f, 0.20f);
+    t1.emissive = 1.6f;
+    t1.tint = glm::vec3(1.0f, 0.58f, 0.18f);
     r.objects.push_back(t1);
 
+    // Torch 2 on back-right cutaway wall (-Z)
     RoomObject t2 = t1;
-    t2.position = glm::vec3(-2.5f, 2.3f, -4.75f);
+    t2.position = glm::vec3(-2.65f, 2.25f, -4.88f);
     t2.rotationY = 0.0f;
     r.objects.push_back(t2);
 
-    r.lights.push_back({ glm::vec3(-4.2f, 2.5f, -2.5f), glm::vec3(1.0f, 0.58f, 0.18f), 6.5f, 8.5f, true });
-    r.lights.push_back({ glm::vec3(-2.5f, 2.5f, -4.2f), glm::vec3(1.0f, 0.58f, 0.18f), 6.5f, 8.5f, true });
+    r.lights.push_back({ glm::vec3(-4.2f, 2.45f, 2.65f), glm::vec3(1.0f, 0.55f, 0.16f), 6.5f, 8.5f, true });
+    r.lights.push_back({ glm::vec3(-2.65f, 2.45f, -4.2f), glm::vec3(1.0f, 0.55f, 0.16f), 6.5f, 8.5f, true });
 
     // Stained glass rose window on back-right wall (-Z)
     RoomObject win;
@@ -180,13 +181,13 @@ void addRoomDecor(Room& r) {
     win.mesh = MeshId::StainedGlass;
     win.material = MaterialId::StainedGlass;
     win.solid = false;
-    win.emissive = 1.4f;
+    win.emissive = 1.35f;
     win.tint = (r.gridX + r.gridZ) % 2 == 0
         ? glm::vec3(0.4f, 0.72f, 1.0f)
         : glm::vec3(0.95f, 0.38f, 0.68f);
     r.objects.push_back(win);
 
-    r.lights.push_back({ glm::vec3(2.4f, 2.4f, -3.8f), win.tint, 3.8f, 7.5f, false });
+    r.lights.push_back({ glm::vec3(2.4f, 2.4f, -3.8f), win.tint, 3.6f, 7.5f, false });
 }
 
 } // namespace

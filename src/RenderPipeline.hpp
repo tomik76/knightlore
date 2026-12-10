@@ -18,9 +18,10 @@ public:
     static constexpr uint32_t MAX_INSTANCES = 512;
     static constexpr uint32_t MAX_PARTICLES = 2048;
     static constexpr uint32_t MAX_LIGHTS = 16;
+    static constexpr uint32_t MAX_EMITTERS = 8;
     static constexpr uint32_t SHADOW_SIZE = 2048;
     static constexpr uint32_t TEX_SIZE = 512;
-    static constexpr uint32_t TEX_LAYERS = 16;
+    static constexpr uint32_t TEX_LAYERS = 18; // 0..7 albedo, 8..15 normal/orm, 16 fire, 17 smoke
     static constexpr uint32_t BLOOM_MIPS = 5;
 
     struct alignas(16) GPUPointLight {
@@ -43,14 +44,16 @@ public:
         glm::vec4 screenParams; // x=w, y=h, z=lightCount, w=dt
         glm::uvec4 renderFlags; // x=shadows, y=gtao, z=volumetrics, w=retro
         glm::vec4 burstInfo;    // xyz=pos, w=mode (0=none,1=transform,2=cauldron)
+        glm::uvec4 emitterInfo; // x=emitterCount
         GPUPointLight lights[MAX_LIGHTS];
+        glm::vec4 fireEmitters[MAX_EMITTERS]; // xyz=wick/cauldron pos, w=1(torch) / 2(cauldron)
     };
 
     struct alignas(16) GPUInstanceData {
         glm::mat4 model;
-        glm::vec4 tintEmissive; // rgb=tint, a=emissive
-        glm::uvec4 meshMatInfo; // x=meshId, y=materialId, z=flags, w=unused
-        glm::vec4 boundsSphere; // xyz=world center, w=radius
+        glm::vec4 tintEmissive;
+        glm::uvec4 meshMatInfo;
+        glm::vec4 boundsSphere;
     };
 
     struct alignas(16) GPUMeshRange {
@@ -61,9 +64,10 @@ public:
     };
 
     struct alignas(16) GPUParticle {
-        glm::vec4 posLife;
-        glm::vec4 velMaxLife;
-        glm::vec4 colorSize;
+        glm::vec4 posLife;    // xyz=pos, w=life
+        glm::vec4 velMaxLife; // xyz=vel, w=maxLife
+        glm::vec4 colorSize;  // rgb=color, w=baseSize
+        glm::vec4 rotType;    // x=angle, y=angVel, z=type(0=fire/spark,1=smoke), w=alphaScale
     };
 
     struct ImageResource {
@@ -116,12 +120,10 @@ private:
     VkFormat shadowFormat = VK_FORMAT_D32_SFLOAT;
     VkFormat swapColorFormat = VK_FORMAT_B8G8R8A8_UNORM;
 
-    // Samplers
     VkSampler linearClampSampler = VK_NULL_HANDLE;
     VkSampler linearRepeatSampler = VK_NULL_HANDLE;
     VkSampler nearestClampSampler = VK_NULL_HANDLE;
 
-    // Meshes & GPU Buffers
     std::vector<MeshRange> meshRanges;
     vks::Buffer vertexBuffer;
     vks::Buffer indexBuffer;
@@ -133,7 +135,6 @@ private:
     vks::Buffer drawCountBuffer;
     vks::Buffer particleBuffer;
 
-    // Images
     ImageResource pbrAtlas;
     ImageResource shadowMap;
     ImageResource gbufferAlbedoAO;
@@ -146,7 +147,6 @@ private:
     std::array<ImageResource, BLOOM_MIPS> bloomMips;
     ImageResource ldrOutput;
 
-    // Descriptors & Pipelines
     VkDescriptorPool descriptorPool = VK_NULL_HANDLE;
 
     VkDescriptorSetLayout genTexSetLayout = VK_NULL_HANDLE;
@@ -191,7 +191,8 @@ private:
 
     VkDescriptorSetLayout particleRenderSetLayout = VK_NULL_HANDLE;
     VkPipelineLayout particleRenderPipeLayout = VK_NULL_HANDLE;
-    VkPipeline particleRenderPipe = VK_NULL_HANDLE;
+    VkPipeline particleRenderPipe = VK_NULL_HANDLE; // Additive fire & sparks
+    VkPipeline smokeRenderPipe = VK_NULL_HANDLE;    // Alpha-blended smoke
     VkDescriptorSet particleRenderSet = VK_NULL_HANDLE;
 
     VkDescriptorSetLayout bloomDownSetLayout = VK_NULL_HANDLE;
@@ -232,5 +233,6 @@ private:
 
     void buildRoomInstances(const GameWorld& world,
                             std::vector<GPUInstanceData>& outInstances,
-                            std::vector<GPUPointLight>& outLights) const;
+                            std::vector<GPUPointLight>& outLights,
+                            std::vector<glm::vec4>& outEmitters) const;
 };

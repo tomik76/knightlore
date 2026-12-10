@@ -39,12 +39,12 @@ void createDeviceBufferWithStaging(vks::VulkanDevice* dev,
 
 void extractFrustumPlanes(const glm::mat4& vp, glm::vec4 planes[6]) {
     glm::mat4 m = glm::transpose(vp);
-    planes[0] = m[3] + m[0]; // Left
-    planes[1] = m[3] - m[0]; // Right
-    planes[2] = m[3] + m[1]; // Bottom
-    planes[3] = m[3] - m[1]; // Top
-    planes[4] = m[2];        // Near (Vulkan [0..1])
-    planes[5] = m[3] - m[2]; // Far
+    planes[0] = m[3] + m[0];
+    planes[1] = m[3] - m[0];
+    planes[2] = m[3] + m[1];
+    planes[3] = m[3] - m[1];
+    planes[4] = m[2];
+    planes[5] = m[3] - m[2];
     for (int i = 0; i < 6; ++i) {
         float len = glm::length(glm::vec3(planes[i]));
         if (len > 1e-6f) planes[i] /= len;
@@ -270,9 +270,10 @@ void RenderPipeline::createBuffersAndMeshes() {
 
     std::vector<GPUParticle> initParticles(MAX_PARTICLES);
     for (uint32_t i = 0; i < MAX_PARTICLES; ++i) {
-        initParticles[i].posLife = glm::vec4(0.0f, -10.0f, 0.0f, -float(i % 60) * 0.05f);
-        initParticles[i].velMaxLife = glm::vec4(0.0f, 0.5f, 0.0f, 2.0f);
-        initParticles[i].colorSize = glm::vec4(1.0f, 0.6f, 0.2f, 0.1f);
+        initParticles[i].posLife    = glm::vec4(0.0f, -10.0f, 0.0f, -float(i % 90) * 0.03f);
+        initParticles[i].velMaxLife = glm::vec4(0.0f, 0.5f, 0.0f, 1.0f);
+        initParticles[i].colorSize  = glm::vec4(1.0f, 0.5f, 0.1f, 0.1f);
+        initParticles[i].rotType    = glm::vec4(0.0f, 0.0f, 0.0f, 1.0f);
     }
     createDeviceBufferWithStaging(vulkanDevice, queue, VK_BUFFER_USAGE_STORAGE_BUFFER_BIT,
                                   initParticles.size() * sizeof(GPUParticle), initParticles.data(), particleBuffer);
@@ -336,7 +337,8 @@ void RenderPipeline::createDescriptorLayoutsAndPool() {
     });
     particleRenderSetLayout = mkLayout({
         makeBinding(0, VK_DESCRIPTOR_TYPE_UNIFORM_BUFFER, VK_SHADER_STAGE_VERTEX_BIT),
-        makeBinding(1, VK_DESCRIPTOR_TYPE_STORAGE_BUFFER, VK_SHADER_STAGE_VERTEX_BIT)
+        makeBinding(1, VK_DESCRIPTOR_TYPE_STORAGE_BUFFER, VK_SHADER_STAGE_VERTEX_BIT),
+        makeBinding(2, VK_DESCRIPTOR_TYPE_COMBINED_IMAGE_SAMPLER, VK_SHADER_STAGE_FRAGMENT_BIT)
     });
     bloomDownSetLayout = mkLayout({
         makeBinding(0, VK_DESCRIPTOR_TYPE_COMBINED_IMAGE_SAMPLER, VK_SHADER_STAGE_COMPUTE_BIT),
@@ -360,7 +362,7 @@ void RenderPipeline::createDescriptorLayoutsAndPool() {
         { VK_DESCRIPTOR_TYPE_UNIFORM_BUFFER, 16 },
         { VK_DESCRIPTOR_TYPE_STORAGE_BUFFER, 24 },
         { VK_DESCRIPTOR_TYPE_STORAGE_IMAGE, 24 },
-        { VK_DESCRIPTOR_TYPE_COMBINED_IMAGE_SAMPLER, 48 }
+        { VK_DESCRIPTOR_TYPE_COMBINED_IMAGE_SAMPLER, 56 }
     }};
     VkDescriptorPoolCreateInfo pci{};
     pci.sType = VK_STRUCTURE_TYPE_DESCRIPTOR_POOL_CREATE_INFO;
@@ -448,6 +450,7 @@ void RenderPipeline::updateStaticDescriptorSets() {
 
     writeBuf(particleRenderSet, 0, VK_DESCRIPTOR_TYPE_UNIFORM_BUFFER, sceneUBOBuffer);
     writeBuf(particleRenderSet, 1, VK_DESCRIPTOR_TYPE_STORAGE_BUFFER, particleBuffer);
+    writeImg(particleRenderSet, 2, VK_DESCRIPTOR_TYPE_COMBINED_IMAGE_SAMPLER, linearClampSampler, pbrAtlas.view, VK_IMAGE_LAYOUT_SHADER_READ_ONLY_OPTIMAL);
 
     vkUpdateDescriptorSets(device, static_cast<uint32_t>(writes.size()), writes.data(), 0, nullptr);
 }
@@ -547,17 +550,16 @@ void RenderPipeline::createPipelines(VkRenderPass swapchainRenderPass) {
         vkDestroyShaderModule(device, mod, nullptr);
     };
 
-    mkCompute(genTexSetLayout,       0, "gen_textures.comp.spv",     genTexPipeLayout,       genTexPipe);
+    mkCompute(genTexSetLayout,        0, "gen_textures.comp.spv",     genTexPipeLayout,       genTexPipe);
     mkCompute(cullSetLayout,         16, "cull_indirect.comp.spv",   cullPipeLayout,         cullPipe);
-    mkCompute(particlesSimSetLayout, 0, "particles.comp.spv",        particlesSimPipeLayout, particlesSimPipe);
-    mkCompute(gtaoSetLayout,         0, "gtao.comp.spv",             gtaoPipeLayout,         gtaoPipe);
-    mkCompute(gtaoBlurSetLayout,     0, "gtao_blur.comp.spv",        gtaoBlurPipeLayout,     gtaoBlurPipe);
-    mkCompute(deferredSetLayout,     0, "deferred_pbr.comp.spv",     deferredPipeLayout,     deferredPipe);
+    mkCompute(particlesSimSetLayout,  0, "particles.comp.spv",       particlesSimPipeLayout, particlesSimPipe);
+    mkCompute(gtaoSetLayout,          0, "gtao.comp.spv",            gtaoPipeLayout,         gtaoPipe);
+    mkCompute(gtaoBlurSetLayout,      0, "gtao_blur.comp.spv",       gtaoBlurPipeLayout,     gtaoBlurPipe);
+    mkCompute(deferredSetLayout,      0, "deferred_pbr.comp.spv",    deferredPipeLayout,     deferredPipe);
     mkCompute(bloomDownSetLayout,    16, "bloom_downsample.comp.spv",bloomDownPipeLayout,    bloomDownPipe);
     mkCompute(bloomUpSetLayout,      16, "bloom_upsample.comp.spv",  bloomUpPipeLayout,      bloomUpPipe);
-    mkCompute(postSetLayout,         0, "postprocess.comp.spv",      postPipeLayout,         postPipe);
+    mkCompute(postSetLayout,          0, "postprocess.comp.spv",     postPipeLayout,         postPipe);
 
-    // Dynamic states used across modern Vulkan 1.3 pipelines
     const std::array<VkDynamicState, 7> dynStates = {
         VK_DYNAMIC_STATE_VIEWPORT,
         VK_DYNAMIC_STATE_SCISSOR,
@@ -567,37 +569,31 @@ void RenderPipeline::createPipelines(VkRenderPass swapchainRenderPass) {
         VK_DYNAMIC_STATE_DEPTH_WRITE_ENABLE,
         VK_DYNAMIC_STATE_PRIMITIVE_TOPOLOGY
     };
-    VkPipelineDynamicStateCreateInfo dynCI{};
-    dynCI.sType = VK_STRUCTURE_TYPE_PIPELINE_DYNAMIC_STATE_CREATE_INFO;
+    VkPipelineDynamicStateCreateInfo dynCI{ VK_STRUCTURE_TYPE_PIPELINE_DYNAMIC_STATE_CREATE_INFO };
     dynCI.dynamicStateCount = static_cast<uint32_t>(dynStates.size());
     dynCI.pDynamicStates = dynStates.data();
 
-    VkPipelineViewportStateCreateInfo vpCI{};
-    vpCI.sType = VK_STRUCTURE_TYPE_PIPELINE_VIEWPORT_STATE_CREATE_INFO;
+    VkPipelineViewportStateCreateInfo vpCI{ VK_STRUCTURE_TYPE_PIPELINE_VIEWPORT_STATE_CREATE_INFO };
     vpCI.viewportCount = 1;
     vpCI.scissorCount = 1;
 
-    VkPipelineInputAssemblyStateCreateInfo iaCI{};
-    iaCI.sType = VK_STRUCTURE_TYPE_PIPELINE_INPUT_ASSEMBLY_STATE_CREATE_INFO;
+    VkPipelineInputAssemblyStateCreateInfo iaCI{ VK_STRUCTURE_TYPE_PIPELINE_INPUT_ASSEMBLY_STATE_CREATE_INFO };
     iaCI.topology = VK_PRIMITIVE_TOPOLOGY_TRIANGLE_LIST;
 
-    VkPipelineMultisampleStateCreateInfo msCI{};
-    msCI.sType = VK_STRUCTURE_TYPE_PIPELINE_MULTISAMPLE_STATE_CREATE_INFO;
+    VkPipelineMultisampleStateCreateInfo msCI{ VK_STRUCTURE_TYPE_PIPELINE_MULTISAMPLE_STATE_CREATE_INFO };
     msCI.rasterizationSamples = VK_SAMPLE_COUNT_1_BIT;
 
-    VkPipelineRasterizationStateCreateInfo rastCI{};
-    rastCI.sType = VK_STRUCTURE_TYPE_PIPELINE_RASTERIZATION_STATE_CREATE_INFO;
+    VkPipelineRasterizationStateCreateInfo rastCI{ VK_STRUCTURE_TYPE_PIPELINE_RASTERIZATION_STATE_CREATE_INFO };
     rastCI.polygonMode = VK_POLYGON_MODE_FILL;
     rastCI.lineWidth = 1.0f;
 
-    VkPipelineDepthStencilStateCreateInfo dsCI{};
-    dsCI.sType = VK_STRUCTURE_TYPE_PIPELINE_DEPTH_STENCIL_STATE_CREATE_INFO;
+    VkPipelineDepthStencilStateCreateInfo dsCI{ VK_STRUCTURE_TYPE_PIPELINE_DEPTH_STENCIL_STATE_CREATE_INFO };
     dsCI.depthCompareOp = VK_COMPARE_OP_LESS_OR_EQUAL;
 
     auto vertBinding = Vertex::getBindingDescription();
     auto vertAttribs = Vertex::getAttributeDescriptions();
 
-    // 1. Shadow Pipeline (Dynamic Rendering, depth-only)
+    // 1. Shadow Pipeline
     {
         VkPipelineLayoutCreateInfo plci{ VK_STRUCTURE_TYPE_PIPELINE_LAYOUT_CREATE_INFO };
         plci.setLayoutCount = 1;
@@ -645,7 +641,7 @@ void RenderPipeline::createPipelines(VkRenderPass swapchainRenderPass) {
         vkDestroyShaderModule(device, fs, nullptr);
     }
 
-    // 2. G-Buffer MRT Pipeline (Dynamic Rendering, 3 color attachments + depth)
+    // 2. G-Buffer MRT Pipeline
     {
         VkPipelineLayoutCreateInfo plci{ VK_STRUCTURE_TYPE_PIPELINE_LAYOUT_CREATE_INFO };
         plci.setLayoutCount = 1;
@@ -698,11 +694,14 @@ void RenderPipeline::createPipelines(VkRenderPass swapchainRenderPass) {
         vkDestroyShaderModule(device, fs, nullptr);
     }
 
-    // 3. HDR Particle Forward Pipeline (Dynamic Rendering over HDR color + GBuffer depth)
+    // 3. HDR Smoke (Alpha) & Fire (Additive) Pipelines
     {
+        VkPushConstantRange pcr{ VK_SHADER_STAGE_VERTEX_BIT | VK_SHADER_STAGE_FRAGMENT_BIT, 0, 16 };
         VkPipelineLayoutCreateInfo plci{ VK_STRUCTURE_TYPE_PIPELINE_LAYOUT_CREATE_INFO };
         plci.setLayoutCount = 1;
         plci.pSetLayouts = &particleRenderSetLayout;
+        plci.pushConstantRangeCount = 1;
+        plci.pPushConstantRanges = &pcr;
         VK_CHECK_RESULT(vkCreatePipelineLayout(device, &plci, nullptr, &particleRenderPipeLayout));
 
         VkShaderModule vs = loadShaderModule(shaderBaseDir + "particle.vert.spv");
@@ -713,45 +712,81 @@ void RenderPipeline::createPipelines(VkRenderPass swapchainRenderPass) {
 
         VkPipelineVertexInputStateCreateInfo viCI{ VK_STRUCTURE_TYPE_PIPELINE_VERTEX_INPUT_STATE_CREATE_INFO };
 
-        VkPipelineColorBlendAttachmentState blend{};
-        blend.blendEnable = VK_TRUE;
-        blend.srcColorBlendFactor = VK_BLEND_FACTOR_SRC_ALPHA;
-        blend.dstColorBlendFactor = VK_BLEND_FACTOR_ONE;
-        blend.colorBlendOp = VK_BLEND_OP_ADD;
-        blend.srcAlphaBlendFactor = VK_BLEND_FACTOR_ONE;
-        blend.dstAlphaBlendFactor = VK_BLEND_FACTOR_ONE;
-        blend.alphaBlendOp = VK_BLEND_OP_ADD;
-        blend.colorWriteMask = 0xF;
-
-        VkPipelineColorBlendStateCreateInfo cbCI{ VK_STRUCTURE_TYPE_PIPELINE_COLOR_BLEND_STATE_CREATE_INFO };
-        cbCI.attachmentCount = 1;
-        cbCI.pAttachments = &blend;
-
         VkFormat hdrFmt = VK_FORMAT_R16G16B16A16_SFLOAT;
         VkPipelineRenderingCreateInfo rendCI{ VK_STRUCTURE_TYPE_PIPELINE_RENDERING_CREATE_INFO };
         rendCI.colorAttachmentCount = 1;
         rendCI.pColorAttachmentFormats = &hdrFmt;
         rendCI.depthAttachmentFormat = depthFormat;
 
-        VkGraphicsPipelineCreateInfo gpci{ VK_STRUCTURE_TYPE_GRAPHICS_PIPELINE_CREATE_INFO };
-        gpci.pNext = &rendCI;
-        gpci.stageCount = 2;
-        gpci.pStages = stages;
-        gpci.pVertexInputState = &viCI;
-        gpci.pInputAssemblyState = &iaCI;
-        gpci.pViewportState = &vpCI;
-        gpci.pRasterizationState = &rastCI;
-        gpci.pMultisampleState = &msCI;
-        gpci.pDepthStencilState = &dsCI;
-        gpci.pColorBlendState = &cbCI;
-        gpci.pDynamicState = &dynCI;
-        gpci.layout = particleRenderPipeLayout;
-        VK_CHECK_RESULT(vkCreateGraphicsPipelines(device, VK_NULL_HANDLE, 1, &gpci, nullptr, &particleRenderPipe));
+        // 3A. Additive Fire Pipeline
+        {
+            VkPipelineColorBlendAttachmentState blend{};
+            blend.blendEnable = VK_TRUE;
+            blend.srcColorBlendFactor = VK_BLEND_FACTOR_SRC_ALPHA;
+            blend.dstColorBlendFactor = VK_BLEND_FACTOR_ONE;
+            blend.colorBlendOp = VK_BLEND_OP_ADD;
+            blend.srcAlphaBlendFactor = VK_BLEND_FACTOR_ONE;
+            blend.dstAlphaBlendFactor = VK_BLEND_FACTOR_ONE;
+            blend.alphaBlendOp = VK_BLEND_OP_ADD;
+            blend.colorWriteMask = 0xF;
+
+            VkPipelineColorBlendStateCreateInfo cbCI{ VK_STRUCTURE_TYPE_PIPELINE_COLOR_BLEND_STATE_CREATE_INFO };
+            cbCI.attachmentCount = 1;
+            cbCI.pAttachments = &blend;
+
+            VkGraphicsPipelineCreateInfo gpci{ VK_STRUCTURE_TYPE_GRAPHICS_PIPELINE_CREATE_INFO };
+            gpci.pNext = &rendCI;
+            gpci.stageCount = 2;
+            gpci.pStages = stages;
+            gpci.pVertexInputState = &viCI;
+            gpci.pInputAssemblyState = &iaCI;
+            gpci.pViewportState = &vpCI;
+            gpci.pRasterizationState = &rastCI;
+            gpci.pMultisampleState = &msCI;
+            gpci.pDepthStencilState = &dsCI;
+            gpci.pColorBlendState = &cbCI;
+            gpci.pDynamicState = &dynCI;
+            gpci.layout = particleRenderPipeLayout;
+            VK_CHECK_RESULT(vkCreateGraphicsPipelines(device, VK_NULL_HANDLE, 1, &gpci, nullptr, &particleRenderPipe));
+        }
+
+        // 3B. Alpha-Blended Smoke Pipeline
+        {
+            VkPipelineColorBlendAttachmentState blend{};
+            blend.blendEnable = VK_TRUE;
+            blend.srcColorBlendFactor = VK_BLEND_FACTOR_SRC_ALPHA;
+            blend.dstColorBlendFactor = VK_BLEND_FACTOR_ONE_MINUS_SRC_ALPHA;
+            blend.colorBlendOp = VK_BLEND_OP_ADD;
+            blend.srcAlphaBlendFactor = VK_BLEND_FACTOR_ONE;
+            blend.dstAlphaBlendFactor = VK_BLEND_FACTOR_ONE_MINUS_SRC_ALPHA;
+            blend.alphaBlendOp = VK_BLEND_OP_ADD;
+            blend.colorWriteMask = 0xF;
+
+            VkPipelineColorBlendStateCreateInfo cbCI{ VK_STRUCTURE_TYPE_PIPELINE_COLOR_BLEND_STATE_CREATE_INFO };
+            cbCI.attachmentCount = 1;
+            cbCI.pAttachments = &blend;
+
+            VkGraphicsPipelineCreateInfo gpci{ VK_STRUCTURE_TYPE_GRAPHICS_PIPELINE_CREATE_INFO };
+            gpci.pNext = &rendCI;
+            gpci.stageCount = 2;
+            gpci.pStages = stages;
+            gpci.pVertexInputState = &viCI;
+            gpci.pInputAssemblyState = &iaCI;
+            gpci.pViewportState = &vpCI;
+            gpci.pRasterizationState = &rastCI;
+            gpci.pMultisampleState = &msCI;
+            gpci.pDepthStencilState = &dsCI;
+            gpci.pColorBlendState = &cbCI;
+            gpci.pDynamicState = &dynCI;
+            gpci.layout = particleRenderPipeLayout;
+            VK_CHECK_RESULT(vkCreateGraphicsPipelines(device, VK_NULL_HANDLE, 1, &gpci, nullptr, &smokeRenderPipe));
+        }
+
         vkDestroyShaderModule(device, vs, nullptr);
         vkDestroyShaderModule(device, fs, nullptr);
     }
 
-    // 4. Final Swapchain Present Pipeline (renders fullscreen quad into swapchain renderPass before UIOverlay)
+    // 4. Final Swapchain Present Pipeline
     {
         VkPipelineLayoutCreateInfo plci{ VK_STRUCTURE_TYPE_PIPELINE_LAYOUT_CREATE_INFO };
         plci.setLayoutCount = 1;
@@ -800,7 +835,8 @@ void RenderPipeline::generateProceduralTextures() {
 
     vkCmdBindPipeline(cmd, VK_PIPELINE_BIND_POINT_COMPUTE, genTexPipe);
     vkCmdBindDescriptorSets(cmd, VK_PIPELINE_BIND_POINT_COMPUTE, genTexPipeLayout, 0, 1, &genTexSet, 0, nullptr);
-    vkCmdDispatch(cmd, TEX_SIZE / 16, TEX_SIZE / 16, TEX_LAYERS / 2); // 8 material pairs (albedo+normal/orm)
+    // z=0..7 -> PBR material pairs, z=8 -> Fire (16) & Smoke (17) sprites
+    vkCmdDispatch(cmd, TEX_SIZE / 16, TEX_SIZE / 16, 9);
 
     transitionImage(cmd, pbrAtlas,
                     VK_PIPELINE_STAGE_2_COMPUTE_SHADER_BIT, VK_ACCESS_2_SHADER_WRITE_BIT,
@@ -869,6 +905,9 @@ void RenderPipeline::cleanup() {
         p = VK_NULL_HANDLE; pl = VK_NULL_HANDLE; dl = VK_NULL_HANDLE;
     };
 
+    if (smokeRenderPipe != VK_NULL_HANDLE) vkDestroyPipeline(device, smokeRenderPipe, nullptr);
+    smokeRenderPipe = VK_NULL_HANDLE;
+
     destroyPipe(genTexPipe, genTexPipeLayout, genTexSetLayout);
     destroyPipe(cullPipe, cullPipeLayout, cullSetLayout);
     destroyPipe(particlesSimPipe, particlesSimPipeLayout, particlesSimSetLayout);
@@ -908,10 +947,12 @@ void RenderPipeline::cleanup() {
 
 void RenderPipeline::buildRoomInstances(const GameWorld& world,
                                         std::vector<GPUInstanceData>& out,
-                                        std::vector<GPUPointLight>& outLights) const
+                                        std::vector<GPUPointLight>& outLights,
+                                        std::vector<glm::vec4>& outEmitters) const
 {
     out.clear();
     outLights.clear();
+    outEmitters.clear();
 
     const Room& room = world.rooms[world.currentRoomIndex];
     auto push = [&](MeshId mesh, MaterialId mat, const glm::mat4& m, glm::vec3 tint, float emissive, uint32_t flags = 0) {
@@ -932,11 +973,10 @@ void RenderPipeline::buildRoomInstances(const GameWorld& world,
         push(MeshId::FloorTile, room.floorMaterial, m, room.floorTint, 0.0f, 1u);
     }
 
-    // Back-Left (-X) and Back-Right (-Z) Cutaway Gothic Walls (with doorway cutouts!)
+    // Back-Left (-X) and Back-Right (-Z) Cutaway Gothic Walls
     const float H = 4.4f;
     auto buildCutawayWall = [&](bool isXWall, bool hasDoor) {
         if (hasDoor) {
-            // Left segment, Right segment, and Gothic Arch lintel over door
             for (float s : {-3.25f, 3.25f}) {
                 glm::mat4 m = isXWall
                     ? glm::translate(glm::mat4(1.0f), glm::vec3(-5.25f, H * 0.5f, s)) * glm::scale(glm::mat4(1.0f), glm::vec3(0.55f, H, 3.8f))
@@ -967,7 +1007,7 @@ void RenderPipeline::buildRoomInstances(const GameWorld& world,
          glm::translate(glm::mat4(1.0f), glm::vec3(-5.1f, 2.3f, -5.1f)) * glm::scale(glm::mat4(1.0f), glm::vec3(1.1f, 4.6f, 1.1f)),
          room.wallTint, 0.0f);
 
-    // Low foreground curbs (+X and +Z) with glowing floor rune thresholds if exit exists
+    // Low foreground curbs (+X and +Z) with subtle amber/blue carved exit thresholds
     auto buildFrontCurb = [&](bool isXWall, bool hasDoor) {
         if (hasDoor) {
             for (float s : {-3.25f, 3.25f}) {
@@ -977,9 +1017,9 @@ void RenderPipeline::buildRoomInstances(const GameWorld& world,
                 push(MeshId::BeveledBlock, MaterialId::Limestone, m, room.wallTint * 0.85f, 0.0f);
             }
             glm::mat4 threshold = isXWall
-                ? glm::translate(glm::mat4(1.0f), glm::vec3(5.05f, 0.03f, 0.0f)) * glm::scale(glm::mat4(1.0f), glm::vec3(0.6f, 0.08f, 2.4f))
-                : glm::translate(glm::mat4(1.0f), glm::vec3(0.0f, 0.03f, 5.05f)) * glm::scale(glm::mat4(1.0f), glm::vec3(2.4f, 0.08f, 0.6f));
-            push(MeshId::BeveledBlock, MaterialId::GoldArcane, threshold, glm::vec3(0.4f, 0.85f, 1.0f), 1.4f);
+                ? glm::translate(glm::mat4(1.0f), glm::vec3(5.05f, 0.02f, 0.0f)) * glm::scale(glm::mat4(1.0f), glm::vec3(0.55f, 0.06f, 2.3f))
+                : glm::translate(glm::mat4(1.0f), glm::vec3(0.0f, 0.02f, 5.05f)) * glm::scale(glm::mat4(1.0f), glm::vec3(2.3f, 0.06f, 0.55f));
+            push(MeshId::BeveledBlock, MaterialId::ForgedIron, threshold, glm::vec3(0.45f, 0.72f, 0.95f), 0.55f);
         } else {
             glm::mat4 m = isXWall
                 ? glm::translate(glm::mat4(1.0f), glm::vec3(5.2f, 0.18f, 0.0f)) * glm::scale(glm::mat4(1.0f), glm::vec3(0.45f, 0.36f, 10.6f))
@@ -990,13 +1030,20 @@ void RenderPipeline::buildRoomInstances(const GameWorld& world,
     buildFrontCurb(true,  room.eastRoom  >= 0);
     buildFrontCurb(false, room.southRoom >= 0);
 
-    // Room objects
+    // Room objects + dedicated fire/cauldron particle emitters
     for (const auto& obj : room.objects) {
         if (obj.collected || (obj.fallen && obj.position.y < -3.0f)) continue;
         glm::mat4 m = glm::translate(glm::mat4(1.0f), obj.position)
                     * glm::rotate(glm::mat4(1.0f), obj.rotationY, glm::vec3(0, 1, 0))
                     * glm::scale(glm::mat4(1.0f), obj.scale);
         push(obj.mesh, obj.material, m, obj.tint, obj.emissive);
+
+        if (obj.kind == ObjectKind::Torch && outEmitters.size() < MAX_EMITTERS) {
+            glm::vec3 offset(std::sin(obj.rotationY) * 0.06f, 0.25f, std::cos(obj.rotationY) * 0.06f);
+            outEmitters.push_back(glm::vec4(obj.position + offset, 1.0f));
+        } else if (obj.kind == ObjectKind::Cauldron && outEmitters.size() < MAX_EMITTERS) {
+            outEmitters.push_back(glm::vec4(obj.position + glm::vec3(0.0f, 0.42f, 0.0f), 2.0f));
+        }
     }
 
     // Player (Sabreman or Werewolf)
@@ -1011,25 +1058,23 @@ void RenderPipeline::buildRoomInstances(const GameWorld& world,
              MaterialId::ClothFur,
              pm,
              isWolf ? glm::vec3(0.55f, 0.48f, 0.46f) : glm::vec3(0.95f, 0.85f, 0.68f),
-             isWolf ? 0.55f : 0.25f);
+             isWolf ? 0.45f : 0.20f);
 
-        // Held artifact floating above player's head
         if (world.player.heldArtifact != ArtifactType::None) {
             glm::mat4 am = glm::translate(glm::mat4(1.0f), world.player.position + glm::vec3(0.0f, 1.85f, 0.0f))
                          * glm::rotate(glm::mat4(1.0f), world.totalElapsedTime * 2.5f, glm::vec3(0, 1, 0))
                          * glm::scale(glm::mat4(1.0f), glm::vec3(0.55f));
-            push(artifactMesh(world.player.heldArtifact), MaterialId::GoldArcane, am, glm::vec3(1.0f, 0.86f, 0.35f), 1.8f);
+            push(artifactMesh(world.player.heldArtifact), MaterialId::GoldArcane, am, glm::vec3(1.0f, 0.86f, 0.35f), 1.6f);
         }
     }
 
-    // Lights: room lights + player lantern/eyes
+    // Lights: room lights + player lantern/aura
     float t = world.totalElapsedTime;
     for (size_t i = 0; i < room.lights.size() && outLights.size() < MAX_LIGHTS - 1; ++i) {
         const auto& l = room.lights[i];
         float flick = l.flicker ? (0.85f + 0.15f * std::sin(t * 11.0f + float(i) * 3.1f) * std::cos(t * 17.3f + float(i))) : 1.0f;
         outLights.push_back({ glm::vec4(l.position, l.radius), glm::vec4(l.color, l.intensity * flick) });
     }
-    // Player carried lantern (day) or eerie crimson/blue werewolf aura (night)
     if (outLights.size() < MAX_LIGHTS) {
         bool isWolf = (world.player.form == CharacterForm::Werewolf);
         glm::vec3 pLightCol = isWolf ? glm::vec3(0.45f, 0.65f, 1.0f) : glm::vec3(1.0f, 0.72f, 0.35f);
@@ -1055,17 +1100,16 @@ void RenderPipeline::recordFrame(VkCommandBuffer cmd,
 {
     std::vector<GPUInstanceData> instances;
     std::vector<GPUPointLight> lights;
-    buildRoomInstances(world, instances, lights);
+    std::vector<glm::vec4> emitters;
+    buildRoomInstances(world, instances, lights, emitters);
     uint32_t instCount = static_cast<uint32_t>(instances.size());
 
-    // Build SceneUBO
     SceneUBO ubo{};
     ubo.view = view;
     ubo.proj = proj;
     ubo.viewProj = proj * view;
     ubo.invViewProj = glm::inverse(ubo.viewProj);
 
-    // Sun/Moon directional light sweeping smoothly across Day/Night
     float dayAngle = world.dayNormalized() * glm::two_pi<float>();
     glm::vec3 keyDir = glm::normalize(glm::vec3(std::cos(dayAngle) * 0.65f + 0.35f,
                                                 0.95f,
@@ -1077,9 +1121,7 @@ void RenderPipeline::recordFrame(VkCommandBuffer cmd,
     extractFrustumPlanes(ubo.viewProj, ubo.frustumPlanes);
 
     float nf = world.nightFactor;
-    glm::vec3 daySunCol(1.0f, 0.88f, 0.70f);
-    glm::vec3 nightMoonCol(0.36f, 0.52f, 0.95f);
-    glm::vec3 keyCol = glm::mix(daySunCol, nightMoonCol, nf);
+    glm::vec3 keyCol = glm::mix(glm::vec3(1.0f, 0.88f, 0.70f), glm::vec3(0.36f, 0.52f, 0.95f), nf);
     float keyInt = glm::mix(3.2f, 1.35f, nf);
 
     ubo.cameraPosTime = glm::vec4(camPos, world.totalElapsedTime);
@@ -1098,9 +1140,10 @@ void RenderPipeline::recordFrame(VkCommandBuffer cmd,
     );
     uint32_t burstMode = world.transformParticleBurst ? 1u : (world.cauldronParticleBurst ? 2u : 0u);
     ubo.burstInfo = glm::vec4(world.burstPosition, float(burstMode));
+    ubo.emitterInfo = glm::uvec4(static_cast<uint32_t>(emitters.size()), 0u, 0u, 0u);
     for (size_t i = 0; i < lights.size(); ++i) ubo.lights[i] = lights[i];
+    for (size_t i = 0; i < emitters.size(); ++i) ubo.fireEmitters[i] = emitters[i];
 
-    // 1. Upload SceneUBO & InstanceData inline on GPU timeline (race-free across frames!)
     vkCmdUpdateBuffer(cmd, sceneUBOBuffer.buffer, 0, sizeof(SceneUBO), &ubo);
     if (instCount > 0) {
         vkCmdUpdateBuffer(cmd, instanceBuffer.buffer, 0, instCount * sizeof(GPUInstanceData), instances.data());
@@ -1125,7 +1168,6 @@ void RenderPipeline::recordFrame(VkCommandBuffer cmd,
     uploadDep.pBufferMemoryBarriers = uploadBarriers.data();
     vkCmdPipelineBarrier2(cmd, &uploadDep);
 
-    // 2. Compute Pass: GPU Frustum Culling + GPU Particle Simulation
     vkCmdBindPipeline(cmd, VK_PIPELINE_BIND_POINT_COMPUTE, cullPipe);
     vkCmdBindDescriptorSets(cmd, VK_PIPELINE_BIND_POINT_COMPUTE, cullPipeLayout, 0, 1, &cullSet, 0, nullptr);
     uint32_t cullPush[4] = { instCount, 0, 0, 0 };
@@ -1165,7 +1207,7 @@ void RenderPipeline::recordFrame(VkCommandBuffer cmd,
         }
     };
 
-    // 3. Shadow Pass (Vulkan 1.3 Dynamic Rendering)
+    // Shadow Pass
     transitionImage(cmd, shadowMap,
                     VK_PIPELINE_STAGE_2_COMPUTE_SHADER_BIT | VK_PIPELINE_STAGE_2_TOP_OF_PIPE_BIT, 0,
                     VK_PIPELINE_STAGE_2_EARLY_FRAGMENT_TESTS_BIT | VK_PIPELINE_STAGE_2_LATE_FRAGMENT_TESTS_BIT,
@@ -1207,7 +1249,7 @@ void RenderPipeline::recordFrame(VkCommandBuffer cmd,
                     VK_PIPELINE_STAGE_2_COMPUTE_SHADER_BIT, VK_ACCESS_2_SHADER_READ_BIT,
                     VK_IMAGE_LAYOUT_SHADER_READ_ONLY_OPTIMAL, VK_IMAGE_ASPECT_DEPTH_BIT);
 
-    // 4. G-Buffer MRT Pass (Vulkan 1.3 Dynamic Rendering)
+    // G-Buffer MRT Pass
     transitionImage(cmd, gbufferAlbedoAO, VK_PIPELINE_STAGE_2_TOP_OF_PIPE_BIT, 0,
                     VK_PIPELINE_STAGE_2_COLOR_ATTACHMENT_OUTPUT_BIT, VK_ACCESS_2_COLOR_ATTACHMENT_WRITE_BIT,
                     VK_IMAGE_LAYOUT_COLOR_ATTACHMENT_OPTIMAL, VK_IMAGE_ASPECT_COLOR_BIT);
@@ -1287,7 +1329,7 @@ void RenderPipeline::recordFrame(VkCommandBuffer cmd,
     const uint32_t gx = (screenWidth + 15) / 16;
     const uint32_t gy = (screenHeight + 15) / 16;
 
-    // 5. Compute GTAO + Edge-Preserving Blur
+    // GTAO + Blur
     transitionImage(cmd, gtaoRaw, VK_PIPELINE_STAGE_2_TOP_OF_PIPE_BIT, 0,
                     VK_PIPELINE_STAGE_2_COMPUTE_SHADER_BIT, VK_ACCESS_2_SHADER_WRITE_BIT,
                     VK_IMAGE_LAYOUT_GENERAL, VK_IMAGE_ASPECT_COLOR_BIT);
@@ -1310,7 +1352,7 @@ void RenderPipeline::recordFrame(VkCommandBuffer cmd,
                     VK_PIPELINE_STAGE_2_COMPUTE_SHADER_BIT, VK_ACCESS_2_SHADER_READ_BIT,
                     VK_IMAGE_LAYOUT_SHADER_READ_ONLY_OPTIMAL, VK_IMAGE_ASPECT_COLOR_BIT);
 
-    // 6. Compute Deferred GGX PBR + Volumetric God Rays + Reflections
+    // Deferred PBR + Volumetric Rays
     transitionImage(cmd, hdrColor, VK_PIPELINE_STAGE_2_TOP_OF_PIPE_BIT, 0,
                     VK_PIPELINE_STAGE_2_COMPUTE_SHADER_BIT, VK_ACCESS_2_SHADER_WRITE_BIT,
                     VK_IMAGE_LAYOUT_GENERAL, VK_IMAGE_ASPECT_COLOR_BIT);
@@ -1318,7 +1360,7 @@ void RenderPipeline::recordFrame(VkCommandBuffer cmd,
     vkCmdBindDescriptorSets(cmd, VK_PIPELINE_BIND_POINT_COMPUTE, deferredPipeLayout, 0, 1, &deferredSet, 0, nullptr);
     vkCmdDispatch(cmd, gx, gy, 1);
 
-    // 7. Forward HDR GPU Particles (Dynamic Rendering over HDR color + G-Buffer Depth)
+    // Smoke (Alpha) + Fire/Sparks (Additive) over HDR buffer
     transitionImage(cmd, hdrColor, VK_PIPELINE_STAGE_2_COMPUTE_SHADER_BIT, VK_ACCESS_2_SHADER_WRITE_BIT,
                     VK_PIPELINE_STAGE_2_COLOR_ATTACHMENT_OUTPUT_BIT, VK_ACCESS_2_COLOR_ATTACHMENT_READ_BIT | VK_ACCESS_2_COLOR_ATTACHMENT_WRITE_BIT,
                     VK_IMAGE_LAYOUT_COLOR_ATTACHMENT_OPTIMAL, VK_IMAGE_ASPECT_COLOR_BIT);
@@ -1356,9 +1398,20 @@ void RenderPipeline::recordFrame(VkCommandBuffer cmd,
         vkCmdSetDepthWriteEnable(cmd, VK_FALSE);
         vkCmdSetPrimitiveTopology(cmd, VK_PRIMITIVE_TOPOLOGY_TRIANGLE_LIST);
 
-        vkCmdBindPipeline(cmd, VK_PIPELINE_BIND_POINT_GRAPHICS, particleRenderPipe);
         vkCmdBindDescriptorSets(cmd, VK_PIPELINE_BIND_POINT_GRAPHICS, particleRenderPipeLayout, 0, 1, &particleRenderSet, 0, nullptr);
+
+        // Pass A: Smoke (alpha-blended dark billowing plumes behind flames)
+        uint32_t smokePC[4] = { 1u, 0u, 0u, 0u };
+        vkCmdPushConstants(cmd, particleRenderPipeLayout, VK_SHADER_STAGE_VERTEX_BIT | VK_SHADER_STAGE_FRAGMENT_BIT, 0, sizeof(smokePC), smokePC);
+        vkCmdBindPipeline(cmd, VK_PIPELINE_BIND_POINT_GRAPHICS, smokeRenderPipe);
         vkCmdDraw(cmd, 6, MAX_PARTICLES, 0, 0);
+
+        // Pass B: Fire & Embers (additive golden-orange flame tongues)
+        uint32_t firePC[4] = { 0u, 0u, 0u, 0u };
+        vkCmdPushConstants(cmd, particleRenderPipeLayout, VK_SHADER_STAGE_VERTEX_BIT | VK_SHADER_STAGE_FRAGMENT_BIT, 0, sizeof(firePC), firePC);
+        vkCmdBindPipeline(cmd, VK_PIPELINE_BIND_POINT_GRAPHICS, particleRenderPipe);
+        vkCmdDraw(cmd, 6, MAX_PARTICLES, 0, 0);
+
         vkCmdEndRendering(cmd);
     }
 
@@ -1366,7 +1419,7 @@ void RenderPipeline::recordFrame(VkCommandBuffer cmd,
                     VK_PIPELINE_STAGE_2_COMPUTE_SHADER_BIT, VK_ACCESS_2_SHADER_READ_BIT,
                     VK_IMAGE_LAYOUT_SHADER_READ_ONLY_OPTIMAL, VK_IMAGE_ASPECT_COLOR_BIT);
 
-    // 8. Compute Multi-Mip Bloom Downsample & Upsample
+    // Bloom
     for (uint32_t i = 0; i < BLOOM_MIPS; ++i) {
         transitionImage(cmd, bloomMips[i], VK_PIPELINE_STAGE_2_TOP_OF_PIPE_BIT, 0,
                         VK_PIPELINE_STAGE_2_COMPUTE_SHADER_BIT, VK_ACCESS_2_SHADER_WRITE_BIT,
@@ -1397,7 +1450,7 @@ void RenderPipeline::recordFrame(VkCommandBuffer cmd,
                         VK_IMAGE_LAYOUT_SHADER_READ_ONLY_OPTIMAL, VK_IMAGE_ASPECT_COLOR_BIT);
     }
 
-    // 9. Compute Post-Process (ACES Filmic Tone Map + Day/Night Grading + Retro Spectrum CRT)
+    // Postprocess
     transitionImage(cmd, ldrOutput, VK_PIPELINE_STAGE_2_TOP_OF_PIPE_BIT, 0,
                     VK_PIPELINE_STAGE_2_COMPUTE_SHADER_BIT, VK_ACCESS_2_SHADER_WRITE_BIT,
                     VK_IMAGE_LAYOUT_GENERAL, VK_IMAGE_ASPECT_COLOR_BIT);
@@ -1409,7 +1462,7 @@ void RenderPipeline::recordFrame(VkCommandBuffer cmd,
                     VK_PIPELINE_STAGE_2_FRAGMENT_SHADER_BIT, VK_ACCESS_2_SHADER_READ_BIT,
                     VK_IMAGE_LAYOUT_SHADER_READ_ONLY_OPTIMAL, VK_IMAGE_ASPECT_COLOR_BIT);
 
-    // 10. Final Swapchain RenderPass + VulkanUIOverlay HUD
+    // Swapchain Present + UIOverlay
     VkClearValue clearValues[2]{};
     clearValues[0].color = { {0.0f, 0.0f, 0.0f, 1.0f} };
     clearValues[1].depthStencil = { 1.0f, 0 };

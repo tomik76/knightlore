@@ -39,7 +39,6 @@ void evalMaterial(uint matId, vec2 uv, out vec3 albedo, out float ao, out float 
     height = n1 * 0.5;
 
     if (matId == 0u) {
-        // Carved Gothic Limestone Blocks
         vec2 cell = vec2(4.0, 8.0);
         vec2 g = uv * cell;
         float row = floor(g.y);
@@ -53,7 +52,6 @@ void evalMaterial(uint matId, vec2 uv, out vec3 albedo, out float ao, out float 
         height = mortar * (0.65 + 0.35 * n2);
         rough = mix(0.92, 0.68 + n2 * 0.2, mortar);
     } else if (matId == 1u) {
-        // Wet Sanctuary Checkerboard Marble
         vec2 g = uv * 8.0;
         vec2 id = floor(g);
         vec2 f = fract(g);
@@ -69,7 +67,6 @@ void evalMaterial(uint matId, vec2 uv, out vec3 albedo, out float ao, out float 
         height = grout * 0.8 + n2 * 0.1;
         ao = mix(0.55, 1.0, grout);
     } else if (matId == 2u) {
-        // Mossy Dungeon Flagstones
         vec2 g = uv * 6.0;
         vec2 f = fract(g);
         float edge = min(min(f.x, 1.0 - f.x), min(f.y, 1.0 - f.y));
@@ -82,7 +79,6 @@ void evalMaterial(uint matId, vec2 uv, out vec3 albedo, out float ao, out float 
         height = mortar * 0.7 + n2 * 0.3;
         ao = mix(0.4, 1.0, mortar);
     } else if (matId == 3u) {
-        // Weathered Oak Wood
         float grain = sin(uv.x * 160.0 + fbm(vec2(uv.x * 8.0, uv.y * 30.0)) * 12.0) * 0.5 + 0.5;
         float plank = smoothstep(0.02, 0.05, abs(fract(uv.x * 5.0) - 0.5));
         albedo = mix(vec3(0.12, 0.07, 0.04), mix(vec3(0.28, 0.17, 0.09), vec3(0.42, 0.27, 0.14), grain), plank);
@@ -90,14 +86,12 @@ void evalMaterial(uint matId, vec2 uv, out vec3 albedo, out float ao, out float 
         height = grain * 0.3 + plank * 0.5;
         ao = mix(0.5, 1.0, plank);
     } else if (matId == 4u) {
-        // Forged Dark Iron
         float hammer = fbm(uv * 16.0);
         albedo = mix(vec3(0.16, 0.17, 0.20), vec3(0.32, 0.33, 0.36), hammer);
         metal = 0.90;
         rough = 0.28 + 0.30 * n2;
         height = hammer * 0.4;
     } else if (matId == 5u) {
-        // Stained Glass Rose Window
         vec2 p = uv * 2.0 - 1.0;
         float r = length(p);
         float a = atan(p.y, p.x);
@@ -109,14 +103,12 @@ void evalMaterial(uint matId, vec2 uv, out vec3 albedo, out float ao, out float 
         metal = (1.0 - lead) * 0.6;
         height = lead * 0.2 + (1.0 - lead) * 0.7;
     } else if (matId == 6u) {
-        // Gold / Arcane Brass
         float scratch = n2 * 0.15;
         albedo = vec3(0.95, 0.74, 0.26) - scratch * 0.2;
         metal = 0.96;
         rough = 0.18 + scratch;
         height = n1 * 0.25;
     } else {
-        // Cloth / Fur / Tunic
         float weave = 0.5 + 0.5 * sin(uv.x * 180.0) * sin(uv.y * 180.0);
         albedo = mix(vec3(0.45, 0.42, 0.38), vec3(0.65, 0.60, 0.54), n1 * 0.7 + weave * 0.3);
         rough = 0.85;
@@ -127,11 +119,31 @@ void evalMaterial(uint matId, vec2 uv, out vec3 albedo, out float ao, out float 
 void main() {
     ivec2 gid = ivec2(gl_GlobalInvocationID.xy);
     uint matId = gl_GlobalInvocationID.z;
-    if (gid.x >= 512 || gid.y >= 512 || matId >= 8u) return;
+    if (gid.x >= 512 || gid.y >= 512 || matId > 8u) return;
 
     vec2 uv = (vec2(gid) + 0.5) / 512.0;
-    float eps = 1.0 / 512.0;
 
+    if (matId == 8u) {
+        // Layer 16: Organic Multi-Tongue Fire Sprite (warm core + wispy edges)
+        vec2 p = uv * 2.0 - 1.0;
+        vec2 warp = vec2(fbm(p * 3.8 + 1.4) - 0.5, fbm(p * 3.8 + 7.9) - 0.5) * 0.48;
+        float r = length(p + warp);
+        float wispy = 0.65 + 0.35 * fbm(p * 7.2 + 2.1);
+        float fireAlpha = smoothstep(0.95, 0.14, r) * wispy * smoothstep(1.0, 0.72, length(p));
+        vec3 fireCol = mix(vec3(0.85, 0.32, 0.08), vec3(1.0, 0.95, 0.75), smoothstep(0.68, 0.08, r));
+        imageStore(uOutputTextures, ivec3(gid, 16), vec4(fireCol, clamp(fireAlpha, 0.0, 1.0)));
+
+        // Layer 17: Turbulent Billowing Smoke Sprite (soft irregular cloud)
+        float sn1 = fbm(p * 3.2 + 4.3);
+        float sn2 = fbm(p * 7.4 + 11.7);
+        float sr = length(p) + (sn1 - 0.5) * 0.58 + (sn2 - 0.5) * 0.22;
+        float smokeAlpha = smoothstep(0.96, 0.22, sr) * (0.52 + 0.48 * sn1) * smoothstep(1.0, 0.76, length(p));
+        vec3 smokeShade = vec3(0.58 + 0.42 * sn2);
+        imageStore(uOutputTextures, ivec3(gid, 17), vec4(smokeShade, clamp(smokeAlpha, 0.0, 1.0)));
+        return;
+    }
+
+    float eps = 1.0 / 512.0;
     vec3 albedo; float ao, hC, rough, metal;
     evalMaterial(matId, uv, albedo, ao, hC, rough, metal);
 

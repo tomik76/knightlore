@@ -14,12 +14,12 @@ void main() {
     float sum = 0.0;
     float wSum = 0.0;
 
-    for (int dy = -2; dy <= 2; ++dy) {
-        for (int dx = -2; dx <= 2; ++dx) {
-            ivec2 p = clamp(gid + ivec2(dx, dy), ivec2(0), size - 1);
+    for (int dy = -1; dy <= 1; ++dy) {
+        for (int dx = -1; dx <= 1; ++dx) {
+            ivec2 p = clamp(gid + ivec2(dx, dy) * 2, ivec2(0), size - 1);
             float d = texelFetch(uDepth, p, 0).r;
             float ao = texelFetch(uRawGTAO, p, 0).r;
-            float w = exp(-abs(d - centerD) * 400.0) * exp(-float(dx*dx + dy*dy) * 0.2);
+            float w = exp(-abs(d - centerD) * 400.0);
             sum += ao * w;
             wSum += w;
         }

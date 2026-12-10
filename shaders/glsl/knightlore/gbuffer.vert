@@ -25,7 +25,9 @@ layout(set = 0, binding = 0) uniform SceneUBO {
     vec4 screenParams;
     uvec4 renderFlags;
     vec4 burstInfo;
+    uvec4 emitterInfo;
     GPUPointLight lights[16];
+    vec4 fireEmitters[8];
 } ubo;
 
 struct InstanceData {
