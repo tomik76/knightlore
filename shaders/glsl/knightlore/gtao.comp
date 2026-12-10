@@ -56,15 +56,16 @@ void main() {
     vec3 posW = reconstructWorldPos(uv, depth);
     vec3 normW = normalize(texelFetch(uNormalRough, gid, 0).xyz);
 
+    float aspect = float(size.x) / float(size.y);
     float jitter = fract(52.9829189 * fract(dot(vec2(gid), vec2(0.06711056, 0.00583715))));
     float occ = 0.0;
-    const float radius = 0.75;
-    const int SAMPLES = 8;
+    const int SAMPLES = 12;
 
     for (int i = 0; i < SAMPLES; ++i) {
-        float ang = (float(i) + jitter) * (6.2831853 / float(SAMPLES));
-        float r = (float(i) + 1.0) / float(SAMPLES) * radius;
-        vec2 offsetUV = uv + vec2(cos(ang), sin(ang)) * (r * 0.035);
+        float t = (float(i) + 0.5) / float(SAMPLES);
+        float ang = (float(i) + jitter) * 2.3999632; // Golden angle spiral
+        float screenR = mix(0.004, 0.032, t);
+        vec2 offsetUV = uv + vec2(cos(ang) / aspect, sin(ang)) * screenR;
         if (offsetUV.x < 0.0 || offsetUV.x > 1.0 || offsetUV.y < 0.0 || offsetUV.y > 1.0) continue;
 
         float sDepth = texture(uDepth, offsetUV).r;
@@ -73,13 +74,14 @@ void main() {
         vec3 sPos = reconstructWorldPos(offsetUV, sDepth);
         vec3 diff = sPos - posW;
         float dist = length(diff);
-        if (dist > 0.01 && dist < 1.35) {
-            float ndotl = max(0.0, dot(normW, diff / dist) - 0.12);
-            float falloff = 1.0 - smoothstep(0.2, 1.35, dist);
+        if (dist > 0.02 && dist < 1.85) {
+            float ndotl = max(0.0, dot(normW, diff / dist) - 0.06);
+            float falloff = 1.0 - smoothstep(0.15, 1.85, dist);
             occ += ndotl * falloff;
         }
     }
 
-    float ao = clamp(1.0 - (occ / float(SAMPLES)) * 2.1, 0.18, 1.0);
+    float ao = clamp(1.0 - (occ / float(SAMPLES)) * 3.1, 0.12, 1.0);
+    ao = pow(ao, 1.4);
     imageStore(uOutGTAO, gid, vec4(ao, ao, ao, 1.0));
 }

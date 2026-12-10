@@ -500,7 +500,7 @@ void RenderPipeline::updateScreenDescriptorSets() {
     writeImg(deferredSet, 3, VK_DESCRIPTOR_TYPE_COMBINED_IMAGE_SAMPLER, nearestClampSampler, gbufferMetalEmissive.view, VK_IMAGE_LAYOUT_SHADER_READ_ONLY_OPTIMAL);
     writeImg(deferredSet, 4, VK_DESCRIPTOR_TYPE_COMBINED_IMAGE_SAMPLER, nearestClampSampler, gbufferDepth.view, VK_IMAGE_LAYOUT_SHADER_READ_ONLY_OPTIMAL);
     writeImg(deferredSet, 5, VK_DESCRIPTOR_TYPE_COMBINED_IMAGE_SAMPLER, linearClampSampler, gtaoBlurred.view, VK_IMAGE_LAYOUT_SHADER_READ_ONLY_OPTIMAL);
-    writeImg(deferredSet, 6, VK_DESCRIPTOR_TYPE_COMBINED_IMAGE_SAMPLER, linearClampSampler, shadowMap.view, VK_IMAGE_LAYOUT_SHADER_READ_ONLY_OPTIMAL);
+    writeImg(deferredSet, 6, VK_DESCRIPTOR_TYPE_COMBINED_IMAGE_SAMPLER, nearestClampSampler, shadowMap.view, VK_IMAGE_LAYOUT_SHADER_READ_ONLY_OPTIMAL);
     writeImg(deferredSet, 7, VK_DESCRIPTOR_TYPE_STORAGE_IMAGE, VK_NULL_HANDLE, hdrColor.view, VK_IMAGE_LAYOUT_GENERAL);
 
     for (uint32_t i = 0; i < BLOOM_MIPS; ++i) {
@@ -1110,27 +1110,29 @@ void RenderPipeline::recordFrame(VkCommandBuffer cmd,
     ubo.viewProj = proj * view;
     ubo.invViewProj = glm::inverse(ubo.viewProj);
 
+    // Światło kierunkowe pada pod wyraźnym kątem zza tylnych murów/łuków (-X/-Z), rzucając długie cienie i promienie przez drzwi
     float dayAngle = world.dayNormalized() * glm::two_pi<float>();
-    glm::vec3 keyDir = glm::normalize(glm::vec3(std::cos(dayAngle) * 0.65f + 0.35f,
-                                                0.95f,
-                                                std::sin(dayAngle) * 0.45f + 0.35f));
-    glm::mat4 lightView = glm::lookAt(keyDir * 18.0f, glm::vec3(0.0f, 0.5f, 0.0f), glm::vec3(0.0f, 1.0f, 0.0f));
-    glm::mat4 lightProj = glm::ortho(-9.5f, 9.5f, -9.5f, 9.5f, 1.0f, 40.0f);
+    glm::vec3 keyDir = glm::normalize(glm::vec3(-0.72f + 0.18f * std::cos(dayAngle),
+                                                0.78f,
+                                                -0.55f + 0.18f * std::sin(dayAngle)));
+    glm::mat4 lightView = glm::lookAt(keyDir * 22.0f, glm::vec3(0.0f, 0.8f, 0.0f), glm::vec3(0.0f, 1.0f, 0.0f));
+    glm::mat4 lightProj = glm::ortho(-10.5f, 10.5f, -10.5f, 10.5f, 1.0f, 45.0f);
     lightProj[1][1] *= -1.0f;
     ubo.lightViewProj = lightProj * lightView;
     extractFrustumPlanes(ubo.viewProj, ubo.frustumPlanes);
 
     float nf = world.nightFactor;
-    glm::vec3 keyCol = glm::mix(glm::vec3(1.0f, 0.88f, 0.70f), glm::vec3(0.36f, 0.52f, 0.95f), nf);
-    float keyInt = glm::mix(3.2f, 1.35f, nf);
+    glm::vec3 keyCol = glm::mix(glm::vec3(1.0f, 0.90f, 0.72f), glm::vec3(0.42f, 0.60f, 1.0f), nf);
+    float keyInt = glm::mix(4.6f, 2.3f, nf);
 
     ubo.cameraPosTime = glm::vec4(camPos, world.totalElapsedTime);
     ubo.sunDirIntensity = glm::vec4(keyDir, keyInt);
     ubo.sunColorNight = glm::vec4(keyCol, nf);
-    ubo.ambientSkyColor = glm::vec4(glm::mix(glm::vec3(0.28f, 0.34f, 0.46f), glm::vec3(0.07f, 0.11f, 0.24f), nf),
+    ubo.ambientSkyColor = glm::vec4(glm::mix(glm::vec3(0.16f, 0.20f, 0.28f), glm::vec3(0.05f, 0.08f, 0.16f), nf),
                                     settings.fogDensity);
-    ubo.ambientGroundColor = glm::vec4(glm::mix(glm::vec3(0.14f, 0.11f, 0.09f), glm::vec3(0.05f, 0.04f, 0.07f), nf),
+    ubo.ambientGroundColor = glm::vec4(glm::mix(glm::vec3(0.08f, 0.06f, 0.05f), glm::vec3(0.03f, 0.03f, 0.05f), nf),
                                        settings.enableBloom ? settings.bloomIntensity : 0.0f);
+
     ubo.screenParams = glm::vec4(float(width), float(height), float(lights.size()), dt);
     ubo.renderFlags = glm::uvec4(
         settings.enableShadows ? 1u : 0u,
