@@ -86,12 +86,27 @@ void main() {
             // 62% Fire Tongues (type=0), 38% Billowing Smoke (type=1)
             bool isSmoke = ((id / eCount) % 5u) >= 3u;
 
+float fWave = 0.55 * sin(time * 7.3 + float(ei) * 3.7)
+                        + 0.30 * sin(time * 16.9 + float(ei) * 6.29)
+                        + 0.15 * cos(time * 29.3 + float(ei) * 8.51);
+            float flick = clamp(0.95 + fWave * 0.25, 0.68, 1.25);
+
             if (!isSmoke) {
                 float rad = isCauldron ? 0.26 : 0.07;
                 float ang = r1 * 6.28318;
                 vec3 spawnOffset = vec3(cos(ang) * rad * r2, r3 * 0.08, sin(ang) * rad * r2);
-                float maxL = isCauldron ? (0.55 + r4 * 0.45) : (0.36 + r4 * 0.32);
+                float maxL = isCauldron ? (0.55 + r4 * 0.45) : (0.34 + r4 * 0.30);
 
+                p.posLife = vec4(em.xyz + spawnOffset, maxL);
+                p.velMaxLife = vec4((r1 - 0.5) * 0.16,
+                                    ((isCauldron ? 0.95 : 1.35) + r2 * 0.55) * flick,
+                                    (r3 - 0.5) * 0.16,
+                                    maxL);
+                p.colorSize = isCauldron
+                    ? vec4(0.22, 0.95, 0.45, (0.28 + r4 * 0.12) * flick)
+                    : vec4(1.0, 0.52, 0.10, (0.23 + r4 * 0.10) * flick);
+                p.rotType = vec4(r4 * 6.28, (r1 - 0.5) * 2.5, 0.0, 0.34 * flick);
+            } else {
                 p.posLife = vec4(em.xyz + spawnOffset, maxL);
                 p.velMaxLife = vec4((r1 - 0.5) * 0.16,
                                     (isCauldron ? 0.95 : 1.35) + r2 * 0.55,

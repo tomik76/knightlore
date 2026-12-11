@@ -1069,11 +1069,23 @@ void RenderPipeline::buildRoomInstances(const GameWorld& world,
     }
 
     // Lights: room lights + player lantern/aura
+// Lights: room lights with organic 3-harmonic fire flicker + player lantern/aura
     float t = world.totalElapsedTime;
     for (size_t i = 0; i < room.lights.size() && outLights.size() < MAX_LIGHTS - 1; ++i) {
         const auto& l = room.lights[i];
-        float flick = l.flicker ? (0.85f + 0.15f * std::sin(t * 11.0f + float(i) * 3.1f) * std::cos(t * 17.3f + float(i))) : 1.0f;
-        outLights.push_back({ glm::vec4(l.position, l.radius), glm::vec4(l.color, l.intensity * flick) });
+        glm::vec3 pos = l.position;
+        float flick = 1.0f;
+        if (l.flicker) {
+            float p = float(i) * 3.7f;
+            float wave = 0.55f * std::sin(t * 7.3f + p)
+                       + 0.30f * std::sin(t * 16.9f + p * 1.7f)
+                       + 0.15f * std::cos(t * 29.3f + p * 2.3f);
+            flick = std::clamp(0.90f + wave * 0.32f, 0.56f, 1.26f);
+            pos.x += std::sin(t * 13.1f + p) * 0.06f;
+            pos.y += std::cos(t * 19.7f + p) * 0.05f;
+            pos.z += std::cos(t * 11.3f + p) * 0.06f;
+        }
+        outLights.push_back({ glm::vec4(pos, l.radius), glm::vec4(l.color, l.intensity * flick) });
     }
     if (outLights.size() < MAX_LIGHTS) {
         bool isWolf = (world.player.form == CharacterForm::Werewolf);
