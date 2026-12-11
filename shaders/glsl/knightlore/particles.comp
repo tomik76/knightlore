@@ -1,81 +1,163 @@
-if (!isSmoke) {
-            float rad = isCauldron ? 0.26 : 0.07;
-            float ang = r1 * 6.28318;
-            vec3 spawnOffset = vec3(cos(ang) * rad * r2, r3 * 0.08, sin(ang) * rad * r2);
-            float maxL = isCauldron ? (0.55 + r4 * 0.45) : (0.34 + r4 * 0.30);
+#version 460
+layout(local_size_x = 64) in;
 
-            p.posLife = vec4(em.xyz + spawnOffset, maxL);
-            p.velMaxLife = vec4((r1 - 0.5) * 0.16,
-                                ((isCauldron ? 0.95 : 1.35) + r2 * 0.55) * flick,
-                                (r3 - 0.5) * 0.16,
-                                maxL);
-            p.colorSize = isCauldron
-                ? vec4(0.22, 0.95, 0.45, (0.28 + r4 * 0.12) * flick)
-                : vec4(1.0, 0.52, 0.10, (0.23 + r4 * 0.10) * flick);
-            p.rotType = vec4(r4 * 6.28, (r1 - 0.5) * 2.5, 0.0, 0.34 * flick);
-        } else {
-            p.posLife = vec4(em.xyz + spawnOffset, maxL);
-            p.velMaxLife = vec4((r1 - 0.5) * 0.16,
-                                (isCauldron ? 0.95 : 1.35) + r2 * 0.55,
-                                (r3 - 0.5) * 0.16,
-                                maxL);
-            p.colorSize = isCauldron
-                ? vec4(0.22, 0.95, 0.45, 0.28 + r4 * 0.12)
-                : vec4(1.0, 0.52, 0.10, 0.24 + r4 * 0.11);
-            p.rotType = vec4(r4 * 6.28, (r1 - 0.5) * 2.5, 0.0, 0.34);
-        } else {
-            float rad = isCauldron ? 0.24 : 0.09;
-            float ang = r2 * 6.28318;
-            vec3 spawnOffset = vec3(cos(ang) * rad, 0.28 + r3 * 0.14, sin(ang) * rad);
-            float maxL = 1.5 + r4 * 0.95;
+struct GPUPointLight {
+    vec4 posRadius;
+    vec4 colorIntensity;
+};
 
-            p.posLife = vec4(em.xyz + spawnOffset, maxL);
-            p.velMaxLife = vec4((r1 - 0.5) * 0.18,
-                                0.85 + r2 * 0.45,
-                                (r3 - 0.5) * 0.18,
-                                maxL);
-            p.colorSize = isCauldron
-                ? vec4(0.18, 0.28, 0.24, 0.24 + r4 * 0.10)
-                : vec4(0.16, 0.15, 0.16, 0.22 + r4 * 0.10);
-            p.rotType = vec4(r1 * 6.28, (r2 - 0.5) * 1.4, 1.0, 0.36);
-        }
-    } else if (id < 1850u && eCount > 0u) {
-        // Tiny glowing sparks / embers rising from torches
-        uint ei = id % eCount;
-        vec4 em = ubo.fireEmitters[ei];
-        bool isCauldron = (em.w > 1.5);
-        float maxL = 0.75 + r4 * 0.7;
-        p.posLife = vec4(em.xyz + vec3((r1 - 0.5) * 0.14, r2 * 0.15, (r3 - 0.5) * 0.14), maxL);
-        p.velMaxLife = vec4((r2 - 0.5) * 0.55, 1.3 + r3 * 0.9, (r1 - 0.5) * 0.55, maxL);
-        p.colorSize = isCauldron
-            ? vec4(0.45, 1.0, 0.65, 0.032 + r4 * 0.018)
-            : vec4(1.0, 0.72, 0.25, 0.028 + r4 * 0.016);
-        p.rotType = vec4(0.0, 0.0, 0.0, 0.55);
-    } else {
-        // Subtle, tiny atmospheric dust motes (not snow!)
-        float maxL = 3.5 + r1 * 2.5;
-        p.posLife = vec4((r1 - 0.5) * 9.5, 0.4 + r2 * 3.5, (r3 - 0.5) * 9.5, maxL);
-        p.velMaxLife = vec4((r2 - 0.5) * 0.12, 0.08 + r3 * 0.08, (r1 - 0.5) * 0.12, maxL);
-        vec3 moteCol = mix(vec3(1.0, 0.90, 0.72), vec3(0.55, 0.72, 1.0), ubo.sunColorNight.w);
-        p.colorSize = vec4(moteCol, 0.028 + r4 * 0.015);
-        p.rotType = vec4(r1 * 6.28, 0.5, 0.0, 0.10);
-    }
-} else {
-    p.posLife.xyz += p.velMaxLife.xyz * dt;
-    p.rotType.x += p.rotType.y * dt;
+layout(set = 0, binding = 0) uniform SceneUBO {
+    mat4 view;
+    mat4 proj;
+    mat4 viewProj;
+    mat4 invViewProj;
+    mat4 lightViewProj;
+    vec4 frustumPlanes[6];
+    vec4 cameraPosTime;
+    vec4 sunDirIntensity;
+    vec4 sunColorNight;
+    vec4 ambientSkyColor;
+    vec4 ambientGroundColor;
+    vec4 screenParams;
+    uvec4 renderFlags;
+    vec4 burstInfo;
+    uvec4 emitterInfo;
+    GPUPointLight lights[16];
+    vec4 fireEmitters[8];
+} ubo;
 
-    // Turbulence curl + flame inward taper / smoke drift
-    float curlX = sin(time * 3.2 + p.posLife.y * 2.6 + float(id) * 0.13);
-    float curlZ = cos(time * 2.7 + p.posLife.y * 2.3 + float(id) * 0.19);
-    if (p.rotType.z > 0.5) {
-        // Smoke drifts & slows vertically slightly while curling
-        p.velMaxLife.x += curlX * 0.22 * dt;
-        p.velMaxLife.z += curlZ * 0.22 * dt;
-    } else {
-        // Fire subtly tapers & sways
-        p.velMaxLife.x += curlX * 0.14 * dt;
-        p.velMaxLife.z += curlZ * 0.14 * dt;
-    }
+struct Particle {
+    vec4 posLife;
+    vec4 velMaxLife;
+    vec4 colorSize;
+    vec4 rotType;
+};
+
+layout(std430, set = 0, binding = 1) buffer Particles { Particle particles[]; };
+
+float hash11(float p) {
+    p = fract(p * 0.1031);
+    p *= p + 33.33;
+    p *= p + p;
+    return fract(p);
 }
 
-particles[id] = p;
+void main() {
+    uint id = gl_GlobalInvocationID.x;
+    if (id >= 2048u) return;
+
+    float dt = ubo.screenParams.w;
+    float time = ubo.cameraPosTime.w;
+    Particle p = particles[id];
+
+    // Special event burst (Werewolf transformation / Cauldron brew)
+    uint burstMode = uint(ubo.burstInfo.w + 0.5);
+    if (burstMode > 0u && (id % 5u) == 0u) {
+        float h1 = hash11(float(id) + time * 13.7);
+        float h2 = hash11(float(id) * 1.7 + time * 7.1);
+        float h3 = hash11(float(id) * 2.9 + time * 3.3);
+        float ang = h1 * 6.28318;
+        vec3 dir = vec3(cos(ang) * (0.4 + h2), 0.7 + h3 * 1.5, sin(ang) * (0.4 + h2));
+        p.posLife = vec4(ubo.burstInfo.xyz + dir * 0.22, 1.25);
+        p.velMaxLife = vec4(dir * 2.8, 1.25);
+        p.colorSize = (burstMode == 1u)
+            ? vec4(0.45, 0.75, 1.0, 0.24)
+            : vec4(0.25, 1.0, 0.52, 0.24);
+        p.rotType = vec4(h2 * 6.28, (h3 - 0.5) * 3.0, 0.0, 0.55);
+        particles[id] = p;
+        return;
+    }
+
+    p.posLife.w -= dt;
+    uint eCount = ubo.emitterInfo.x;
+
+    if (p.posLife.w <= 0.0) {
+        float seed = float(id) * 0.371 + time * 11.3;
+        float r1 = hash11(seed);
+        float r2 = hash11(seed + 17.3);
+        float r3 = hash11(seed + 41.9);
+        float r4 = hash11(seed + 73.1);
+
+        if (id < 1400u && eCount > 0u) {
+            uint ei = id % eCount;
+            vec4 em = ubo.fireEmitters[ei];
+            bool isCauldron = (em.w > 1.5);
+
+            // 62% Fire Tongues (type=0), 38% Billowing Smoke (type=1)
+            bool isSmoke = ((id / eCount) % 5u) >= 3u;
+
+            float fWave = 0.55 * sin(time * 7.3 + float(ei) * 3.7)
+                        + 0.30 * sin(time * 16.9 + float(ei) * 6.29)
+                        + 0.15 * cos(time * 29.3 + float(ei) * 8.51);
+            float flick = clamp(0.95 + fWave * 0.25, 0.68, 1.25);
+
+            if (!isSmoke) {
+                float rad = isCauldron ? 0.26 : 0.07;
+                float ang = r1 * 6.28318;
+                vec3 spawnOffset = vec3(cos(ang) * rad * r2, r3 * 0.08, sin(ang) * rad * r2);
+                float maxL = isCauldron ? (0.55 + r4 * 0.45) : (0.34 + r4 * 0.30);
+
+                p.posLife = vec4(em.xyz + spawnOffset, maxL);
+                p.velMaxLife = vec4((r1 - 0.5) * 0.16,
+                                    ((isCauldron ? 0.95 : 1.35) + r2 * 0.55) * flick,
+                                    (r3 - 0.5) * 0.16,
+                                    maxL);
+                p.colorSize = isCauldron
+                    ? vec4(0.22, 0.95, 0.45, (0.28 + r4 * 0.12) * flick)
+                    : vec4(1.0, 0.52, 0.10, (0.23 + r4 * 0.10) * flick);
+                p.rotType = vec4(r4 * 6.28, (r1 - 0.5) * 2.5, 0.0, 0.34 * flick);
+            } else {
+                float rad = isCauldron ? 0.24 : 0.09;
+                float ang = r2 * 6.28318;
+                vec3 spawnOffset = vec3(cos(ang) * rad, 0.28 + r3 * 0.14, sin(ang) * rad);
+                float maxL = 1.5 + r4 * 0.95;
+
+                p.posLife = vec4(em.xyz + spawnOffset, maxL);
+                p.velMaxLife = vec4((r1 - 0.5) * 0.18,
+                                    0.85 + r2 * 0.45,
+                                    (r3 - 0.5) * 0.18,
+                                    maxL);
+                p.colorSize = isCauldron
+                    ? vec4(0.18, 0.28, 0.24, 0.24 + r4 * 0.10)
+                    : vec4(0.16, 0.15, 0.16, 0.22 + r4 * 0.10);
+                p.rotType = vec4(r1 * 6.28, (r2 - 0.5) * 1.4, 1.0, 0.36);
+            }
+        } else if (id < 1850u && eCount > 0u) {
+            // Tiny glowing sparks / embers rising from torches
+            uint ei = id % eCount;
+            vec4 em = ubo.fireEmitters[ei];
+            bool isCauldron = (em.w > 1.5);
+            float maxL = 0.75 + r4 * 0.7;
+            p.posLife = vec4(em.xyz + vec3((r1 - 0.5) * 0.14, r2 * 0.15, (r3 - 0.5) * 0.14), maxL);
+            p.velMaxLife = vec4((r2 - 0.5) * 0.55, 1.3 + r3 * 0.9, (r1 - 0.5) * 0.55, maxL);
+            p.colorSize = isCauldron
+                ? vec4(0.45, 1.0, 0.65, 0.032 + r4 * 0.018)
+                : vec4(1.0, 0.72, 0.25, 0.028 + r4 * 0.016);
+            p.rotType = vec4(0.0, 0.0, 0.0, 0.55);
+        } else {
+            // Subtle, tiny atmospheric dust motes (not snow!)
+            float maxL = 3.5 + r1 * 2.5;
+            p.posLife = vec4((r1 - 0.5) * 9.5, 0.4 + r2 * 3.5, (r3 - 0.5) * 9.5, maxL);
+            p.velMaxLife = vec4((r2 - 0.5) * 0.12, 0.08 + r3 * 0.08, (r1 - 0.5) * 0.12, maxL);
+            vec3 moteCol = mix(vec3(1.0, 0.90, 0.72), vec3(0.55, 0.72, 1.0), ubo.sunColorNight.w);
+            p.colorSize = vec4(moteCol, 0.028 + r4 * 0.015);
+            p.rotType = vec4(r1 * 6.28, 0.5, 0.0, 0.10);
+        }
+    } else {
+        p.posLife.xyz += p.velMaxLife.xyz * dt;
+        p.rotType.x += p.rotType.y * dt;
+
+        // Turbulence curl + flame inward taper / smoke drift
+        float curlX = sin(time * 3.2 + p.posLife.y * 2.6 + float(id) * 0.13);
+        float curlZ = cos(time * 2.7 + p.posLife.y * 2.3 + float(id) * 0.19);
+        if (p.rotType.z > 0.5) {
+            p.velMaxLife.x += curlX * 0.22 * dt;
+            p.velMaxLife.z += curlZ * 0.22 * dt;
+        } else {
+            p.velMaxLife.x += curlX * 0.14 * dt;
+            p.velMaxLife.z += curlZ * 0.14 * dt;
+        }
+    }
+
+    particles[id] = p;
+}
