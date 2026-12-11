@@ -254,7 +254,7 @@ std::vector<Room> CastleData::createCastleRooms() {
         r.lights.push_back({ cauldron.position + glm::vec3(0.0f, 0.8f, 0.0f), glm::vec3(0.25f, 1.0f, 0.55f), 8.0f, 9.0f, true });
 
         RoomObject wizard;
-        wizard.position = glm::vec3(-2.6f, 0.9f, -2.5f);
+        wizard.position = glm::vec3(-2.8f, 0.9f, -0.9f);
         wizard.scale = glm::vec3(1.0f, 1.8f, 1.0f);
         wizard.halfExtents = glm::vec3(0.45f, 0.9f, 0.45f);
         wizard.rotationY = glm::radians(45.0f);
